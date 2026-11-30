@@ -222,9 +222,16 @@ class MvpSteamGames(unittest.TestCase):
 
     def test_recent_play_reads_steams_local_profile_without_measuring_it(self):
         page = (ROOT / "build/hub/src/pages/RowynPlay.tsx").read_text()
-        for needle in ('Recently played', 'rowynSteamRecentPlay', 'formatPlaytime',
-                       'formatLastPlayed', 'RecentPlay', 'no local name'):
+        for needle in ('Recently played', 'rowynSteamRecentPlay', 'steamPlayIndex',
+                       'steamPlayLine', 'sortSteamLibrary', 'RecentPlay', 'no local name'):
             self.assertIn(needle, page)
+        # The play history is shown on each library card, matched by app id,
+        # instead of a second list of the same titles.
+        self.assertIn('steamPlayLine(playIndex.get(item.app_id)', page)
+        self.assertNotIn('aria-label="Recently played titles"', page)
+        library = (ROOT / "build/hub/src/services/rowynSteamLibraryModel.ts").read_text()
+        for needle in ('steamPlayIndex', 'steamPlayLine', 'sortSteamLibrary'):
+            self.assertIn(needle, library)
         service = (ROOT / "build/hub/src/services/rowynMvp.ts").read_text()
         self.assertIn("'rowyn_steam_recent_play'", service)
         model = (ROOT / "build/hub/src/services/rowynPlayRecentModel.ts").read_text()

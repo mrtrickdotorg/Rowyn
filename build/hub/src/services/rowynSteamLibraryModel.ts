@@ -4,6 +4,8 @@
 // many covers the local read actually returned. Nothing here measures, fetches
 // or infers a verdict.
 
+import type { RecentPlay } from './rowynMvp';
+import { formatLastPlayed, formatPlaytime } from './rowynPlayRecentModel';
 import type { CompatVerdict, SteamGame, SteamScan } from './rowynMvpModel';
 
 export interface SteamStateChip {
@@ -80,13 +82,79 @@ export function steamScanPartialNote(scan: SteamScan): string {
   return `Partial scan:${items}${folders}`;
 }
 
+function compareGames(a: SteamGame, b: SteamGame): number {
+  return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+    || a.app_id.localeCompare(b.app_id, 'en', { numeric: true });
+}
+
 /** Alphabetical, as a library is read; ties fall back to the app id. */
 export function sortSteamGames(games: SteamGame[]): SteamGame[] {
-  return [...games].sort(
-    (a, b) =>
-      a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) ||
-      a.app_id.localeCompare(b.app_id, 'en', { numeric: true }),
-  );
+  return [...games].sort(compareGames);
+}
+
+/** Steam's own play history for one title: `LastPlayed` and its playtime
+ * counter, exactly as the recent-play read reported them. */
+export interface SteamPlayHistory {
+  last_played: number;
+  playtime_minutes: number | null;
+}
+
+/** The recent-play read keyed by app id, so each card looks its own title up
+ * from the read the page already made instead of a second list being walked.
+ * Nothing is measured or inferred; a title with no entry has none. */
+export function steamPlayIndex(play: RecentPlay | null): Map<string, SteamPlayHistory> {
+  const index = new Map<string, SteamPlayHistory>();
+  for (const item of play?.games ?? []) {
+    index.set(item.app_id, {
+      last_played: item.last_played,
+      playtime_minutes: item.playtime_minutes,
+    });
+  }
+  return index;
+}
+
+/** One card line. A title the profile was read for and has no entry for was
+ * never played; an unread profile says unknown instead, so an empty result
+ * cannot pass as "never played". */
+export function steamPlayLine(
+  play: SteamPlayHistory | null,
+  historyRead: boolean,
+  now: number = Date.now(),
+): string {
+  if (play) return `${formatPlaytime(play.playtime_minutes)} · ${formatLastPlayed(play.last_played, now)}`;
+  if (historyRead) return 'Steam’s profile records no play for this title';
+  return 'Play history was not read, so playtime and last played are unknown.';
+}
+
+export type SteamSort = 'name' | 'playtime' | 'last-played';
+
+/** The library's order. Name stays the reading order; the other two put the
+ * most played or most recent title first, keep a title Steam records no play
+ * for last (a missing counter is not zero minutes), and break ties by name so
+ * the same library does not reorder between renders. */
+export function sortSteamLibrary(
+  entries: SteamLibraryEntry[],
+  sort: SteamSort,
+  play: Map<string, SteamPlayHistory> = new Map(),
+): SteamLibraryEntry[] {
+  const byName = (a: SteamLibraryEntry, b: SteamLibraryEntry) => compareGames(a.game, b.game);
+  const sorted = [...entries];
+  if (sort === 'name') return sorted.sort(byName);
+  if (sort === 'playtime') {
+    const minutes = (entry: SteamLibraryEntry) => play.get(entry.game.app_id)?.playtime_minutes ?? null;
+    return sorted.sort((a, b) => {
+      const left = minutes(a);
+      const right = minutes(b);
+      if (left !== right) {
+        if (left === null) return 1;
+        if (right === null) return -1;
+        return right - left;
+      }
+      return byName(a, b);
+    });
+  }
+  const lastPlayed = (entry: SteamLibraryEntry) => play.get(entry.game.app_id)?.last_played ?? 0;
+  return sorted.sort((a, b) => lastPlayed(b) - lastPlayed(a) || byName(a, b));
 }
 
 /** The letter tile standing in for absent artwork: up to two initials. */

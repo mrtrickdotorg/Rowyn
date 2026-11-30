@@ -7,10 +7,10 @@ import { loadProfiles, saveProfiles, profileFor, isDefaultProfile, assembleProfi
 import { reconcileLaunchOptions } from '../services/rowynPlayLaunchOptionsModel';
 import { openRowynSettings } from '../services/rowynSettings';
 import { playSetupSteps, SETUP_MARKERS } from '../services/rowynPlaySetupModel';
-import { formatPlaytime, formatLastPlayed, recentPlayStatus } from '../services/rowynPlayRecentModel';
+import { recentPlayStatus } from '../services/rowynPlayRecentModel';
 import { shaderPreCachingLabel, SHADER_PRE_CACHING_TIP } from '../services/rowynPlayShaderModel';
 import { mangohudConfigLabel, mangohudConfigPath, MANGOHUD_READ_NOTE, MANGOHUD_RECOMMENDED } from '../services/rowynPlayMangohudModel';
-import { coverInitials, steamLibraryEntries, filterSteamLibrary, steamLibraryCoverage, steamLibraryCoverPlan, steamLibraryCoverageNote, steamLibraryProvenance, steamScanStatus, steamScanPartialNote, steamStateChip, type SteamStateFilter } from '../services/rowynSteamLibraryModel';
+import { coverInitials, steamLibraryEntries, filterSteamLibrary, steamLibraryCoverage, steamLibraryCoverPlan, steamLibraryCoverageNote, steamLibraryProvenance, steamScanStatus, steamScanPartialNote, steamStateChip, steamPlayIndex, steamPlayLine, sortSteamLibrary, type SteamSort, type SteamStateFilter } from '../services/rowynSteamLibraryModel';
 import { CONTROLLER_READ_NOTE, controllerAdvice, controllerSummary } from '../services/rowynControllerModel';
 import { HELPER_EXAMPLES, GAMING_HELPERS_NOTE, TUNE_ADMIN_NOTE, TUNE_OFF_NOTE, HOST_ONLY_NOTE, gamingTuneLabel, tuneIsOn } from '../services/rowynPlayHelpersModel';
 import { copyText } from '../services/rowynClipboard';
@@ -47,6 +47,7 @@ export function Play() {
   const [steamScan, setSteamScan] = useState<SteamScan | null>(null);
   const [libraryQuery, setLibraryQuery] = useState('');
   const [libraryFilter, setLibraryFilter] = useState<SteamStateFilter>('all');
+  const [librarySort, setLibrarySort] = useState<SteamSort>('name');
   const [recentPlay, setRecentPlay] = useState<RecentPlay | null>(null);
   const [recentFailed, setRecentFailed] = useState(false);
   const [shaderCache, setShaderCache] = useState<ShaderCacheStatus | null>(null);
@@ -197,7 +198,13 @@ export function Play() {
   // The card list is built once per scan: one app-id verdict lookup per title,
   // then search, curated-state filter and the cover budget run over it.
   const libraryEntries = steamScan ? steamLibraryEntries(steamScan.games, compatVerdict) : [];
-  const libraryVisible = filterSteamLibrary(libraryEntries, libraryQuery, libraryFilter);
+  // The play history is the read the Recently played section refreshes, keyed
+  // by app id: each card looks its own title up, and the playtime and
+  // last-played sorts order the same entries the cards render. No second read.
+  const playIndex = steamPlayIndex(recentPlay);
+  const historyRead = recentPlay?.profile_read === true;
+  const librarySorted = sortSteamLibrary(libraryEntries, librarySort, playIndex);
+  const libraryVisible = filterSteamLibrary(librarySorted, libraryQuery, libraryFilter);
   const libraryCoverPlan = steamLibraryCoverPlan(libraryVisible);
   const libraryCoverage = steamLibraryCoverage(libraryEntries);
   // Partial-scan detail is stated once, here beside the library, not in the
@@ -287,7 +294,7 @@ export function Play() {
         return shaderPreCachingLabel(next);
       })}>Check shader pre-caching</button></div>
       <h3>Recently played</h3>
-      <p className="card-copy">Steam’s last-played time and playtime counter, shown as Steam recorded them — Rowyn measures nothing here. Titles that are not installed on this machine have no local name, so they are counted rather than labelled.</p>
+      <p className="card-copy">Steam’s last-played time and playtime counter, shown as Steam recorded them — Rowyn measures nothing here. Each installed title’s card below shows its own values, matched by Steam app ID; a played title that is not installed here has no card and no local name, so it is counted rather than labelled.</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading Steam play history…', async () => {
         setRecentPlay(null); setRecentFailed(false);
         const next = await rowynSteamRecentPlay(); setRecentPlay(next);
@@ -295,7 +302,6 @@ export function Play() {
       })}>Refresh recently played</button></div>
       {!recentPlay && <p className="card-copy" role="status">{recentFailed ? 'Steam’s local profile could not be read. Start Steam once, then refresh.' : 'Reading Steam’s local profile…'}</p>}
       {recentPlay && <p className="card-copy" role="status">{recentPlayStatus(recentPlay)}</p>}
-      {!!recentPlay?.games.length && <ul className="card-copy" aria-label="Recently played titles">{recentPlay.games.map((item) => <li key={item.app_id}><strong>{item.name}</strong> — {formatPlaytime(item.playtime_minutes)} · {formatLastPlayed(item.last_played)}</li>)}</ul>}
       <h3>Installed titles</h3>
       <p className="card-copy">The library comes first: Steam’s own cached cover art where this machine has it, a one-word state when the curated data has a verdict, and everything else folded into one <strong>Launch options</strong> disclosure per title. A title with no cached artwork shows a letter tile. Covers are local files — read, never fetched.</p>
       <button className="action-button" disabled={busy} onClick={() => run('Reading Steam library metadata…', async () => {
@@ -313,7 +319,9 @@ export function Play() {
       {!!steamScan?.games.length && <div className="home-actions">
         <label>Search installed titles<input value={libraryQuery} maxLength={80} onChange={(event) => setLibraryQuery(event.target.value)} placeholder="Title or Steam App ID" /></label>
         <label>Show<select value={libraryFilter} onChange={(event) => setLibraryFilter(event.target.value as SteamStateFilter)}><option value="all">All titles</option><option value="native">Native</option><option value="proton">Proton</option><option value="tweaks">Tweaks</option><option value="blocked">Blocked</option><option value="unreviewed">No curated note</option></select></label>
+        <label>Sort<select value={librarySort} onChange={(event) => setLibrarySort(event.target.value as SteamSort)}><option value="name">Name</option><option value="playtime">Playtime</option><option value="last-played">Last played</option></select></label>
       </div>}
+      {!!steamScan?.games.length && librarySort !== 'name' && !historyRead && <p className="card-copy">Play history was not read, so this order falls back to the title name.</p>}
       {!!steamScan?.games.length && !libraryVisible.length && <p className="card-copy">No installed title matches this search and filter.</p>}
       {!!libraryCoverPlan.entries.length && <div className="rowyn-library">{libraryCoverPlan.entries.map(({ game: item, verdict }) => {
         const links = steamCompatibilityLinks(item.app_id);
@@ -352,6 +360,7 @@ export function Play() {
           <div className="rowyn-library-body">
             <h3>{item.name}</h3>
             <p className="rowyn-library-meta">{chip && <span className={`rowyn-state ${chip.tone}`}>{chip.label}</span>}<span>Steam App ID {item.app_id}</span></p>
+            <p className="rowyn-library-meta">{steamPlayLine(playIndex.get(item.app_id) ?? null, historyRead)}</p>
             <details className="rowyn-disclosure">
               <summary>Launch options</summary>
               <div className="rowyn-disclosure-body">

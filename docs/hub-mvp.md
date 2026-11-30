@@ -84,12 +84,17 @@ profile editor, provenance and community links live inside a single closed
 
 **Recently played** is a separate read of Steam's own per-account local profile
 (`userdata/<account>/config/localconfig.vdf`): Steam's `LastPlayed` timestamp
-and its playtime counter in minutes, shown as Steam recorded them. Titles are
+and its playtime counter in minutes, shown as Steam recorded them. Those values
+are merged onto the installed-title cards by Steam app ID — each card shows its
+own playtime and last played, so the section no longer keeps a second list of
+the same titles — and the library can be sorted by name, playtime or last
+played. A title the profile was read for and has no entry for reads as never
+played; an unread profile says unknown instead of implying that. Titles are
 named only from the install manifests above, so a played title that is not
-installed here is counted rather than labelled, and a missing counter reads
-"playtime not recorded" instead of zero. There is no frame-rate, latency or
-session-length figure, no network request and no timer. Game execution and
-per-game compatibility verdicts remain deferred.
+installed here has no card and is counted rather than labelled, and a missing
+counter reads "playtime not recorded" instead of zero. There is no frame-rate,
+latency or session-length figure, no network request and no timer. Game
+execution and per-game compatibility verdicts remain deferred.
 
 **Shader pre-caching** is a read of Steam's global `config/config.vdf` — the
 same file the Steam Play check parses — for the

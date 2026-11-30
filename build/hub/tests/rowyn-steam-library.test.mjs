@@ -248,3 +248,55 @@ test('the scan status names what the folder list said', () => {
 
   assert.match(m.steamScanStatus({ available: false, warnings: 0, games: [] }), /not detected/);
 });
+
+const playRecord = (last_played, playtime_minutes) => ({ last_played, playtime_minutes });
+const RECENT_NOW = Date.parse('2026-08-01T00:00:00Z');
+
+test('the recent-play read is indexed by app id, not merged into the scan', () => {
+  const index = m.steamPlayIndex({
+    steam_detected: true, profile_read: true, warnings: 0, unnamed: 0,
+    games: [{ app_id: '620', name: 'Portal 2', last_played: 1_762_300_000, playtime_minutes: 1830 }],
+  });
+  assert.deepEqual(index.get('620'), { last_played: 1_762_300_000, playtime_minutes: 1830 });
+  // No read, no entries: a missing history is not an empty one.
+  assert.equal(m.steamPlayIndex(null).size, 0);
+});
+
+test('a card states Steam’s playtime and last played, and unknown stays unknown', () => {
+  const fiveDaysAgo = RECENT_NOW / 1000 - 86_400 * 5;
+  assert.equal(
+    m.steamPlayLine(playRecord(fiveDaysAgo, 1830), true, RECENT_NOW),
+    '30.5 h played · last played 5 days ago',
+  );
+  // A missing counter reads "not recorded", never zero minutes.
+  assert.equal(
+    m.steamPlayLine(playRecord(RECENT_NOW / 1000, null), true, RECENT_NOW),
+    'playtime not recorded · last played today',
+  );
+  assert.match(m.steamPlayLine(null, true, RECENT_NOW), /records no play/);
+  const unread = m.steamPlayLine(null, false, RECENT_NOW);
+  assert.match(unread, /not read/);
+  assert.doesNotMatch(unread, /records no play/);
+});
+
+test('sorting by playtime or last played orders what Steam recorded', () => {
+  const entries = m.steamLibraryEntries(
+    [game('1', 'Alpha'), game('2', 'Beta'), game('3', 'Gamma')],
+    () => null,
+  );
+  const index = new Map([
+    ['1', playRecord(1_700_000_000, 30)],
+    ['2', playRecord(1_760_000_000, 1830)],
+  ]);
+  assert.deepEqual(names(m.sortSteamLibrary(entries, 'name', index)), ['Alpha', 'Beta', 'Gamma']);
+  assert.deepEqual(names(m.sortSteamLibrary(entries, 'playtime', index)), ['Beta', 'Alpha', 'Gamma']);
+  assert.deepEqual(names(m.sortSteamLibrary(entries, 'last-played', index)), ['Beta', 'Alpha', 'Gamma']);
+  // Gamma has no entry, so its missing counter sorts last, not as zero.
+  assert.equal(names(m.sortSteamLibrary(entries, 'last-played', index)).at(-1), 'Gamma');
+  // No read, no order change, and the entries are never mutated.
+  assert.deepEqual(names(m.sortSteamLibrary(entries, 'playtime')), ['Alpha', 'Beta', 'Gamma']);
+  assert.deepEqual(entries.map((item) => item.game.name), ['Alpha', 'Beta', 'Gamma']);
+  // Ties stay alphabetical so the same library never reorders.
+  const tied = new Map([['1', playRecord(5, 10)], ['2', playRecord(5, 10)], ['3', playRecord(5, 10)]]);
+  assert.deepEqual(names(m.sortSteamLibrary(entries, 'playtime', tied)), ['Alpha', 'Beta', 'Gamma']);
+});

@@ -419,6 +419,29 @@ test('per-game GameMode is offered only where the sandbox client can reach the g
   mount.unmount();
 });
 
+test('a library card carries the play history the recent read already returned', async () => {
+  const games = [{ app_id: '620', name: 'Portal 2', cover: null }];
+  const { mount } = mountWith({
+    rowyn_steam_recent_play: {
+      steam_detected: true, profile_read: true, warnings: 0, unnamed: 0,
+      games: [{
+        app_id: '620', name: 'Portal 2',
+        last_played: Math.floor(Date.now() / 1000) - 86_400 * 5,
+        playtime_minutes: 1830,
+      }],
+    },
+    rowyn_steam_games_scan: { available: true, warnings: 0, games },
+  });
+  await mount.settle();
+  await byText(mount.tree, 'Scan Steam games', 'button').props.onClick();
+  await mount.settle();
+  const text = textOf(mount.tree);
+  assert.match(text, /30\.5 h played · last played 5 days ago/);
+  // The library keeps its state filter and gains the order control.
+  assert.ok(all(mount.tree, (node) => node.type === 'select').length >= 2);
+  mount.unmount();
+});
+
 test('a card names the drift between the built command and what Steam records', async () => {
   const games = [
     { app_id: '620', name: 'Portal 2', cover: null, container: false, launch_options: 'MANGOHUD=1 %command%' },
