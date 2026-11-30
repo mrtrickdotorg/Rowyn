@@ -215,6 +215,7 @@ class MvpSteamGames(unittest.TestCase):
         text = scanner.read_text()
         for needle in ('libraryfolders.vdf', 'appmanifest_', 'MAX_LIBRARIES',
                        'MAX_MANIFESTS', 'StateFlags', 'list_read', 'unavailable',
+                       'compat_tool', 'compat_tools_read',
                        'pub(crate) async fn rowyn_steam_games_scan'):
             self.assertIn(needle, text)
         for forbidden in ('Command::new', 'sudo', 'pkexec', 'rowyn-game-launch'):
@@ -279,7 +280,7 @@ class MvpSteamGames(unittest.TestCase):
     def test_steam_library_leads_with_covers_and_one_disclosure(self):
         page = (ROOT / "build/hub/src/pages/RowynPlay.tsx").read_text()
         for needle in ('rowyn-library', 'rowyn-library-cover', 'coverInitials',
-                       'steamStateChip', 'steamLibraryEntries', 'filterSteamLibrary',
+                       'steamStateChip', 'steamRuntime', 'steamLibraryEntries', 'filterSteamLibrary',
                        'steamLibraryCoverPlan', 'steamLibraryCoverageNote',
                        'Search installed titles', 'No installed title matches',
                        '<summary>Launch options</summary>',

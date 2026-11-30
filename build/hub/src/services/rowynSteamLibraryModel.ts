@@ -43,6 +43,63 @@ export function steamStateChip(verdict: CompatVerdict | null): SteamStateChip | 
   return label ? { label, tone: `is-${verdict.status}` } : null;
 }
 
+export type SteamRuntime = 'proton' | 'native' | 'other' | 'unknown';
+
+export interface SteamRuntimeLine {
+  state: SteamRuntime;
+  label: string;
+  /** The sentence the card shows beside the label. */
+  text: string;
+}
+
+const RUNTIME_LABELS: Record<SteamRuntime, string> = {
+  proton: 'Proton',
+  native: 'Native',
+  other: 'Other tool',
+  unknown: 'Unknown',
+};
+
+/** Steam's own answer to whether a title starts inside a Proton or Steam Linux
+ * Runtime container: the scan's `container` flag plus the CompatToolMapping
+ * name it read. `toolsRead` is false when config.vdf could not be parsed, and
+ * that is unknown — never native, and never silently gated as if it were. The
+ * sentence states the consequence for the per-game GameMode option, because
+ * that container is why the option is withheld for those titles. */
+export function steamRuntime(game: SteamGame, toolsRead: boolean): SteamRuntimeLine {
+  const tool = game.compat_tool?.trim() || null;
+  if (!toolsRead) {
+    return {
+      state: 'unknown',
+      label: RUNTIME_LABELS.unknown,
+      text: 'Steam’s config.vdf could not be read, so whether this title runs natively or through Proton is unknown, and the per-game GameMode option cannot be gated reliably for it.',
+    };
+  }
+  // The mapping name decides on its own as well as the flag, so a payload
+  // from a backend that only reports the tool still reads as a container run.
+  const containerTool = /proton|steamlinuxruntime|steam linux runtime/i.test(tool ?? '');
+  if (game.container === true || containerTool) {
+    return {
+      state: 'proton',
+      label: RUNTIME_LABELS.proton,
+      text: tool
+        ? `Steam runs this title through “${tool}”, a Proton or Steam Linux Runtime container with its own /usr and no GameMode client library, so the per-game GameMode option cannot work.`
+        : 'Steam runs this title inside a Proton or Steam Linux Runtime container that does not name its tool, and that container has no GameMode client library, so the per-game GameMode option cannot work.',
+    };
+  }
+  if (tool) {
+    return {
+      state: 'other',
+      label: RUNTIME_LABELS.other,
+      text: `Steam records “${tool}” as this title’s compatibility tool, which Rowyn does not recognise as Proton or the Steam Linux Runtime; whether it starts in a container is not stated here.`,
+    };
+  }
+  return {
+    state: 'native',
+    label: RUNTIME_LABELS.native,
+    text: 'Steam records no compatibility tool for this title, so it runs its own build in Steam’s sandbox without a Proton container; the per-game GameMode option is not blocked by a container.',
+  };
+}
+
 /** The scan's own status line: how many folders were read and what was found.
  * The hedge survives only for the case that earns it, an unparsed folder list.
  * What a partial scan skipped or could not reach is stated once, by

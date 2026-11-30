@@ -56,6 +56,11 @@ pub(crate) struct SteamGame {
     /// has its own /usr and no GameMode client library, so a preload cannot
     /// register the game.
     container: bool,
+    /// The compatibility tool Steam records for this title in the global
+    /// `config.vdf` CompatToolMapping (its own entry, else the "0" default).
+    /// `None` means Steam records none — the native-Linux case. Whether
+    /// `config.vdf` could be read at all is `SteamScan::compat_tools_read`.
+    compat_tool: Option<String>,
     /// The launch options Steam itself records for this title, from the most
     /// recently used account's `localconfig.vdf`. `None` means Steam has none
     /// recorded for it; whether the profile could be read at all is reported
@@ -70,6 +75,9 @@ pub(crate) struct SteamScan {
     /// A per-account profile was parsed, so a `None` launch_options means
     /// "Steam recorded nothing" rather than "not known".
     launch_options_read: bool,
+    /// `config.vdf` was parsed, so a `None` compat_tool means "Steam records
+    /// none" rather than "not known".
+    compat_tools_read: bool,
     /// What the folder list itself said, so a title on an unreadable second
     /// drive is named as such instead of disappearing behind a warning count.
     libraries: LibraryCoverage,
@@ -414,6 +422,7 @@ fn parse_manifest(path: &Path, expected_id: &str, warnings: &mut usize) -> Optio
         name: name.to_string(),
         cover: None,
         container: false,
+        compat_tool: None,
         launch_options: None,
     })
 }
@@ -454,6 +463,7 @@ fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
             available: false,
             warnings: 0,
             launch_options_read: false,
+            compat_tools_read: false,
             libraries: LibraryCoverage {
                 scanned: 0,
                 unavailable: 0,
@@ -546,8 +556,12 @@ fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
     let mut games: Vec<SteamGame> = games.into_values().collect();
     if let Some(tokens) = &compat_tokens {
         for game in &mut games {
-            game.container = compat_tool_in(tokens, &game.app_id)
-                .is_some_and(|tool| launches_in_container(&tool));
+            // The tool name is kept as well as the container verdict: the card
+            // names what Steam will actually run, instead of only hiding the
+            // per-game GameMode option behind a boolean.
+            let tool = compat_tool_in(tokens, &game.app_id);
+            game.container = tool.as_deref().is_some_and(launches_in_container);
+            game.compat_tool = tool;
         }
     }
     // What Steam will actually run, read back per title. The page compares this
@@ -587,6 +601,7 @@ fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
         available: true,
         warnings,
         launch_options_read,
+        compat_tools_read: compat_tokens.is_some(),
         libraries: LibraryCoverage {
             scanned: scanned_libraries,
             unavailable,

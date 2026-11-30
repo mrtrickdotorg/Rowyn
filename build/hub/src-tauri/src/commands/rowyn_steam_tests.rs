@@ -721,6 +721,18 @@ fn a_proton_title_is_flagged_as_a_container_launch_in_the_scan() {
     // Sorted by app id, and only the Proton title is a container launch.
     assert_eq!(flags, vec![("1245620", true), ("620", false)]);
     assert!(serde_json::to_string(&scan).unwrap().contains("\"container\":true"));
+    // The tool itself is reported, so the card can name it; the unset title
+    // carries none rather than an invented name.
+    let tools: Vec<(&str, Option<&str>)> = scan
+        .games
+        .iter()
+        .map(|game| (game.app_id.as_str(), game.compat_tool.as_deref()))
+        .collect();
+    assert_eq!(tools, vec![("1245620", Some("proton_9_0")), ("620", None)]);
+    assert!(scan.compat_tools_read);
+    assert!(serde_json::to_string(&scan)
+        .unwrap()
+        .contains("\"compat_tool\":\"proton_9_0\""));
 
     // The global default applies to every title without its own entry.
     fs::write(
@@ -730,6 +742,30 @@ fn a_proton_title_is_flagged_as_a_container_launch_in_the_scan() {
     .unwrap();
     let shifted = scan_steam_libraries(home, false);
     assert!(shifted.games.iter().all(|game| game.container));
+    assert!(shifted
+        .games
+        .iter()
+        .all(|game| game.compat_tool.as_deref() == Some("proton_experimental")));
+}
+
+#[test]
+fn a_missing_config_vdf_leaves_the_compat_tool_unknown_rather_than_native() {
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path();
+    let steam = home.join(".local/share/Steam");
+    fs::create_dir_all(steam.join("steamapps")).unwrap();
+    write_game(&steam, 620, "Portal 2", 4);
+    let scan = scan_steam_libraries(home, false);
+    assert!(scan.available);
+    assert_eq!(scan.games.len(), 1);
+    // No mapping and no read: the flag says the answer is unknown, so the page
+    // does not present `None` as a native build.
+    assert!(!scan.compat_tools_read);
+    assert_eq!(scan.games[0].compat_tool, None);
+    assert!(!scan.games[0].container);
+    assert!(serde_json::to_string(&scan)
+        .unwrap()
+        .contains("\"compat_tools_read\":false"));
 }
 
 fn profile_with_launch_options(entries: &[(&str, &str)]) -> String {

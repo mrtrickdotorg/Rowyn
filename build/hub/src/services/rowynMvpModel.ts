@@ -44,6 +44,11 @@ export interface SteamGame {
   /** Steam plays this title inside a Proton/Steam Linux Runtime container,
    * whose own /usr has no GameMode client library. */
   container?: boolean;
+  /** The compatibility tool Steam records for this title in its global
+   * config.vdf CompatToolMapping (the title's own entry, else the "0"
+   * default). Absent means Steam records none; whether config.vdf could be
+   * read at all is `SteamScan.compat_tools_read`. */
+  compat_tool?: string | null;
   /** The launch options Steam records for this title in the active account's
    * localconfig.vdf. Absent when Steam has none recorded for it; whether the
    * profile could be read at all is `SteamScan.launch_options_read`. */
@@ -65,6 +70,9 @@ export interface SteamScan {
   /** A per-account profile was parsed, so an empty launch_options means
    * "Steam recorded nothing" rather than "not known". */
   launch_options_read?: boolean;
+  /** `config.vdf` was parsed, so an absent `compat_tool` means "Steam records
+   * none" rather than "not known". */
+  compat_tools_read?: boolean;
   libraries?: SteamLibraryCoverage;
   games: SteamGame[];
 }

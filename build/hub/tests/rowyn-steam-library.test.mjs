@@ -300,3 +300,33 @@ test('sorting by playtime or last played orders what Steam recorded', () => {
   const tied = new Map([['1', playRecord(5, 10)], ['2', playRecord(5, 10)], ['3', playRecord(5, 10)]]);
   assert.deepEqual(names(m.sortSteamLibrary(entries, 'playtime', tied)), ['Alpha', 'Beta', 'Gamma']);
 });
+
+const steamGame = (over) => ({ app_id: '620', name: 'Portal 2', cover: null, ...over });
+
+test('a card says natively, Proton with its tool, another tool, or unknown', () => {
+  const proton = m.steamRuntime(steamGame({ container: true, compat_tool: 'proton_9_0' }), true);
+  assert.equal(proton.state, 'proton');
+  assert.equal(proton.label, 'Proton');
+  assert.match(proton.text, /proton_9_0/);
+  assert.match(proton.text, /GameMode/);
+  // A container title whose mapping could not name the tool still reads Proton.
+  const unnamed = m.steamRuntime(steamGame({ container: true, compat_tool: null }), true);
+  assert.equal(unnamed.state, 'proton');
+  assert.match(unnamed.text, /does not name its tool/);
+  // No mapping at all, from a config that was read, is the native-Linux case.
+  const native = m.steamRuntime(steamGame({ container: false, compat_tool: null }), true);
+  assert.equal(native.state, 'native');
+  assert.match(native.text, /no compatibility tool/);
+  // A tool Rowyn does not know is named rather than guessed at.
+  const other = m.steamRuntime(steamGame({ container: false, compat_tool: 'fex_7' }), true);
+  assert.equal(other.state, 'other');
+  assert.match(other.text, /fex_7/);
+  // An unread config.vdf is unknown, never native.
+  const unread = m.steamRuntime(steamGame({ container: false, compat_tool: null }), false);
+  assert.equal(unread.state, 'unknown');
+  assert.match(unread.text, /could not be read/);
+  assert.doesNotMatch(unread.text, /records no compatibility tool/);
+  // The mapping name alone decides when the container flag is absent.
+  assert.equal(m.steamRuntime(steamGame({ compat_tool: 'proton_experimental' }), true).state, 'proton');
+  assert.equal(m.steamRuntime(steamGame({ compat_tool: 'Steam Linux Runtime 3.0' }), true).state, 'proton');
+});

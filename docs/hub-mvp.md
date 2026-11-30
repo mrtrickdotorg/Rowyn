@@ -78,7 +78,12 @@ the line says so, and a search or filter gives them their cover back. Each title
 curated state (Native, Proton, Tweaks or Blocked) only when the shipped curated
 entry carries that title's Steam app ID — never by title alone, so a remake,
 demo or re-release cannot borrow a same-named game's note. A title with no
-entry, or an entry the dataset records by name only, shows no verdict. Its
+entry, or an entry the dataset records by name only, shows no verdict. A card
+also states how Steam will start the title — natively, or through the Proton or
+Steam Linux Runtime tool its `CompatToolMapping` names — or that the answer is
+unknown when `config.vdf` could not be read; that container is why the per-game
+GameMode option is withheld, and this reports Steam's own configuration rather
+than a compatibility verdict. Its
 profile editor, provenance and community links live inside a single closed
 "Launch options" disclosure instead of expanding on the page.
 

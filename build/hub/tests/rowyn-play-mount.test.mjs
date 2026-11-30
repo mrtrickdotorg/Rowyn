@@ -442,6 +442,23 @@ test('a library card carries the play history the recent read already returned',
   mount.unmount();
 });
 
+test('a card names the Proton tool behind the GameMode gating', async () => {
+  const games = [{
+    app_id: '1245620', name: 'Elden Ring', cover: null,
+    container: true, compat_tool: 'proton_9_0',
+  }];
+  const { mount } = mountWith({
+    rowyn_steam_games_scan: { available: true, warnings: 0, compat_tools_read: true, games },
+  });
+  await mount.settle();
+  await byText(mount.tree, 'Scan Steam games', 'button').props.onClick();
+  await mount.settle();
+  const text = textOf(mount.tree);
+  assert.match(text, /proton_9_0/);
+  assert.match(text, /cannot work/);
+  mount.unmount();
+});
+
 test('a card names the drift between the built command and what Steam records', async () => {
   const games = [
     { app_id: '620', name: 'Portal 2', cover: null, container: false, launch_options: 'MANGOHUD=1 %command%' },

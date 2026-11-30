@@ -10,7 +10,7 @@ import { playSetupSteps, SETUP_MARKERS } from '../services/rowynPlaySetupModel';
 import { recentPlayStatus } from '../services/rowynPlayRecentModel';
 import { shaderPreCachingLabel, SHADER_PRE_CACHING_TIP } from '../services/rowynPlayShaderModel';
 import { mangohudConfigLabel, mangohudConfigPath, MANGOHUD_READ_NOTE, MANGOHUD_RECOMMENDED } from '../services/rowynPlayMangohudModel';
-import { coverInitials, steamLibraryEntries, filterSteamLibrary, steamLibraryCoverage, steamLibraryCoverPlan, steamLibraryCoverageNote, steamLibraryProvenance, steamScanStatus, steamScanPartialNote, steamStateChip, steamPlayIndex, steamPlayLine, sortSteamLibrary, type SteamSort, type SteamStateFilter } from '../services/rowynSteamLibraryModel';
+import { coverInitials, steamLibraryEntries, filterSteamLibrary, steamLibraryCoverage, steamLibraryCoverPlan, steamLibraryCoverageNote, steamLibraryProvenance, steamScanStatus, steamScanPartialNote, steamStateChip, steamPlayIndex, steamPlayLine, steamRuntime, sortSteamLibrary, type SteamSort, type SteamStateFilter } from '../services/rowynSteamLibraryModel';
 import { CONTROLLER_READ_NOTE, controllerAdvice, controllerSummary } from '../services/rowynControllerModel';
 import { HELPER_EXAMPLES, GAMING_HELPERS_NOTE, TUNE_ADMIN_NOTE, TUNE_OFF_NOTE, HOST_ONLY_NOTE, gamingTuneLabel, tuneIsOn } from '../services/rowynPlayHelpersModel';
 import { copyText } from '../services/rowynClipboard';
@@ -328,6 +328,9 @@ export function Play() {
         // Attributed once, by app id, when the library was built: a scanned
         // title is never used to borrow a same-named remake's note.
         const chip = steamStateChip(verdict);
+        // Steam's own answer to the container question the GameMode option is
+        // gated on, naming the tool it will use when there is one.
+        const runtime = steamRuntime(item, steamScan?.compat_tools_read === true);
         const profile = profileFor(profiles, item.app_id);
         // gamescope is a host-side wrapper, never a Flatpak layer step: the
         // option is offered only on the host boundary, and only when this
@@ -361,6 +364,7 @@ export function Play() {
             <h3>{item.name}</h3>
             <p className="rowyn-library-meta">{chip && <span className={`rowyn-state ${chip.tone}`}>{chip.label}</span>}<span>Steam App ID {item.app_id}</span></p>
             <p className="rowyn-library-meta">{steamPlayLine(playIndex.get(item.app_id) ?? null, historyRead)}</p>
+            <p className="card-copy"><span className={`rowyn-state is-${runtime.state}`}>{runtime.label}</span> {runtime.text}</p>
             <details className="rowyn-disclosure">
               <summary>Launch options</summary>
               <div className="rowyn-disclosure-body">
