@@ -88,6 +88,61 @@ is a one-time layer-structure change — clients took one larger
 download when it landed; every update since is incremental by
 group.
 
+### Base move: Ubuntu 27.04 (2026-12-02)
+
+Rowyn now builds on Ubuntu 27.04 (Tenacious T-Rex) instead of
+26.10. The digest pin moved from
+`sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd`
+to `sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd`,
+and the daily pin workflow tracks 27.04 from here on. The layer
+map above is otherwise unchanged in structure (the same groups,
+the desktop split included); the image is 62 layers and
+3,025,033,987 compressed bytes, and the installer ISO built from
+it is 4.84 GB.
+
+27.04 is a development branch, and that changes what "current"
+means: the archive churns daily, so package versions move under
+the pin between cycles in a way a release archive's do not. The
+guarantees that protect clients are unchanged — the fixed build
+epoch, the input-scoped source revision, and the rule that
+`:stable` only ever promotes a build whose whole pipeline ran
+green — and the two-day cadence absorbs archive churn the same
+way it absorbed 26.10's: a cycle that catches the archive
+mid-transition fails red and promotes nothing, and the next
+cycle heals it.
+
+The package set re-baselined with the base, as it had to: the
+2,407-package manifest was the 26.10 record, and the 27.04 image
+carries 2,401 packages (fingerprint `c2dfa68e…`, replacing
+`7e79abf3…`). Against the saved 26.10 name+version list that is
+49 added, 55 removed and 1,106 version changes — a new release
+archive, not drift: FFmpeg 8.1 → 9.0, Boost 1.90 → 1.92, Perl
+5.42 → 5.44, systemd 261 → 262, kernel 7.3.0-11 → 7.3.0-9 (the
+development archive's current build). Nothing was dropped to
+make the build pass. The one deliberate removal is upstream's:
+Plasma 6.7 no longer ships an X11 session — `plasma-session-x11`
+is an empty transitional package in tenacious and KWin's X11
+binaries left the default closure with it — so Rowyn's desktop
+is Wayland-only, like Kubuntu 27.04 itself. Xorg stays in the
+image: SDDM's greeter still runs on it.
+
+Reproducibility re-proved on the new base: two CI builds of the
+same commit produced the identical image digest
+(`sha256:6ed0da9d…` as published; `:stable` and `:testing` serve
+the promoted form, `sha256:e5ccc56d…`), and the ledger holds a
+single record for the pair.
+
+The installer ISO needed one fix of the same kind. The live
+environment installs the Kubuntu 26.10 reference package set —
+there is no 27.04 live media to pin yet, and the reference stays
+26.10 — but 24 of its names no longer exist in the tenacious
+archive (the FFmpeg, Boost and Perl transitions above, plus
+single-library soname bumps). `build/ubuntu-live-packages.py`
+now resolves those reference names to their verified 27.04
+successors (`RENAMED_DEBS`) for both install and parity; the
+reference manifest itself is untouched, and the live set's size
+is unchanged at 2,166 installed debs.
+
 ## What a typical update downloads
 
 A client downloads only the layers whose digests it has never
