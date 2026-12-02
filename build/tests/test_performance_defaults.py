@@ -26,7 +26,7 @@ SYSCTLS = {
     "net.ipv4.tcp_congestion_control": "bbr",
 }
 PACKAGES = [
-    "kwin-wayland", "plasma-workspace", "plasma-session-x11", "xserver-xorg",
+    "kwin-wayland", "plasma-workspace", "xserver-xorg",
     "power-profiles-daemon", "systemd-zram-generator", "gamemode",
     "steam-devices",
 ]

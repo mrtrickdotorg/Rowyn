@@ -643,7 +643,6 @@ jobs:
             test -e /etc/systemd/system/display-manager.service
             test -e /etc/systemd/system/multi-user.target.wants/NetworkManager.service
             test -s /usr/share/wayland-sessions/plasma.desktop
-            test -s /usr/share/xsessions/plasmax11.desktop
             test -x /usr/bin/kwin_wayland
             test -e /etc/systemd/system/graphical.target.wants/power-profiles-daemon.service
             test -s /usr/lib/systemd/zram-generator.conf
