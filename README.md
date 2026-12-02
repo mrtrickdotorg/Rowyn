@@ -15,7 +15,7 @@
 
 ## A familiar desktop, a different approach to the system
 
-Rowyn pairs Ubuntu 26.10 with KDE Plasma. You get a familiar desktop with a panel, application launcher, file manager, and settings you can make your own.
+Rowyn pairs Ubuntu 27.04 with KDE Plasma. You get a familiar desktop with a panel, application launcher, file manager, and settings you can make your own.
 
 The difference is underneath. Rowyn delivers the operating system as a complete image through **bootc**, rather than asking you to maintain the host with individual package upgrades. The installed system and the live installer are built from Ubuntu.
 

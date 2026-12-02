@@ -3,7 +3,7 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . /etc/os-release
-[[ "$ID" == ubuntu && "$VERSION_ID" == 26.10 ]] || exit 1
+[[ "$ID" == ubuntu && "$VERSION_ID" == 27.04 ]] || exit 1
 : "${SOURCE_TAG:?}"
 [[ "$SOURCE_TAG" =~ ^[0-9a-f]{40}$ ]] || exit 1
 test -d /output

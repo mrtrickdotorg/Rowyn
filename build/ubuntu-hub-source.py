@@ -2541,8 +2541,9 @@ pub(crate) fn apply_staged() -> Result<UpdateActionLaunch, String> {''')
     # commands::privilege::flatpak_update / flatpak_uninstall talk to
     # /run/kyth/privileged.sock, a root daemon Rowyn does not ship. The
     # system phase now runs /usr/bin/flatpak --system as the user and relies
-    # on Flatpak's own polkit-authorised system helper (flatpak 1.18.4 from
-    # Ubuntu stonking ships org.freedesktop.Flatpak.policy + a rules.d file:
+    # on Flatpak's own polkit-authorised system helper (the Flatpak package
+    # Ubuntu tenacious ships carries org.freedesktop.Flatpak.policy + a
+    # rules.d file:
     # app-update is allow_active=yes, and app-uninstall is YES for an active
     # local member of the sudo group, auth_admin_keep otherwise). Note that
     # `-y` and `--noninteractive` both disable *interactive* polkit

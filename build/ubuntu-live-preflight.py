@@ -13,8 +13,9 @@ import sys
 # check/info/dry_run/resize, /usr/bin/ntfsfix -n), plus /usr/bin/btrfs
 # for the subvolume layout prepare_btrfs_target creates on the new
 # partition. Ubuntu 26.10 packaging moved ntfsfix and the btrfs CLI to
-# /usr/bin (verified in the ntfs-3g 1:2026.7.7-2 and btrfs-progs 7.1-1
-# archive debs; ntfsresize and mkfs.btrfs remain in /usr/sbin). The live
+# /usr/bin, and 27.04 keeps them there (verified in the tenacious
+# ntfs-3g 1:2026.9.28-2ubuntu1 and btrfs-progs 7.3-1 archive debs;
+# ntfsresize and mkfs.btrfs remain in /usr/sbin). The live
 # image installs ntfs-3g and btrfs-progs explicitly
 # (build/ubuntu-live.Containerfile); requiring them here makes a live
 # image missing them fail in Prepare, before any disk mutation.

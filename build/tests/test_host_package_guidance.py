@@ -19,7 +19,7 @@ class HostPackageGuidanceTests(unittest.TestCase):
         root = Path(temporary)
         (root / "usr/lib").mkdir(parents=True)
         (root / "usr/lib/os-release").write_text(
-            'ID=ubuntu\nVERSION_ID="26.10"\n', encoding="utf-8"
+            'ID=ubuntu\nVERSION_ID="27.04"\n', encoding="utf-8"
         )
         (root / "etc").mkdir(parents=True)
         (root / "etc/sudoers").write_text(
@@ -219,7 +219,7 @@ class HostPackageGuidanceTests(unittest.TestCase):
             root, _ = self.make_ubuntu_fixture(temporary)
             chosen = root / "home/user/.config/distrobox/containers/ubuntu-dev.conf"
             chosen.parent.mkdir(parents=True)
-            chosen.write_text("image=docker.io/library/ubuntu:26.10\n", encoding="utf-8")
+            chosen.write_text("image=docker.io/library/ubuntu:27.04\n", encoding="utf-8")
             before = chosen.read_bytes()
             self.assertEqual(self.compose(root).returncode, 0)
 

@@ -68,7 +68,7 @@ ln -sfn /dev/null "$(root_path /etc/systemd/system/packagekit.service)"
 install -d "$(root_path /etc/distrobox)"
 cat > "$(root_path /etc/distrobox/distrobox.conf)" <<'EOF'
 container_manager="podman"
-container_image_default="docker.io/library/ubuntu:26.10"
+container_image_default="docker.io/library/ubuntu:27.04"
 EOF
 chmod 0644 "$(root_path /etc/distrobox/distrobox.conf)"
 

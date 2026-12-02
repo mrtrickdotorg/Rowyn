@@ -323,7 +323,7 @@ class UbuntuGuardTests(unittest.TestCase):
                 (".github/workflows/installer-iso.yml",
                  "UBUNTU_LIVE_IMAGE=$(python3 build/ubuntu-pin-bump.py --pinned)",
                  "UBUNTU_LIVE_IMAGE=docker.io/library/ubuntu@sha256:" + "0" * 64),
-                ("Containerfile", "FROM docker.io/library/ubuntu@sha256:", "FROM docker.io/library/ubuntu:26.10 # "),
+                ("Containerfile", "FROM docker.io/library/ubuntu@sha256:", "FROM docker.io/library/ubuntu:27.04 # "),
                 ("build/ubuntu-live.Containerfile", "FROM ${UBUNTU_IMAGE} AS compiler",
                  "FROM docker.io/library/ubuntu@sha256:" + "0" * 64 + " AS compiler"),
             ]:
@@ -935,7 +935,7 @@ test -f /usr/share/sddm/scripts/Xsetup
 test -f /usr/share/wayland-sessions/plasma.desktop
 '''
         result = subprocess.run(
-            ["podman", "run", "--rm", "--network=host", "docker.io/library/ubuntu:26.10", "bash", "-c", script],
+            ["podman", "run", "--rm", "--network=host", "docker.io/library/ubuntu:27.04", "bash", "-c", script],
             text=True,
             capture_output=True,
             timeout=900,

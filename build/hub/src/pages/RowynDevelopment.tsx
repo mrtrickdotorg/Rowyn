@@ -188,7 +188,7 @@ the CVE-2026-109518 fix yet; cancelling does not roll back changes
         {plan && preset === plan.preset && (
           <section aria-label="Package installation plan">
             <h2>Install {presetLabel(plan.preset)}</h2>
-            <p>Target: <code>{plan.target}</code> (managed, digest-pinned Ubuntu 26.10 container)</p>
+            <p>Target: <code>{plan.target}</code> (managed, digest-pinned Ubuntu 27.04 container)</p>
             <p>Packages: {plan.packages.map(pkg => <code key={pkg}>{pkg} </code>)}</p>
             <ol>{plan.commands.map((argv, index) => <li key={index}><code>{argv.join(' ')}</code></li>)}</ol>
             <p>Cancellation stops the process group where possible; packages and apt state may be partially changed and are not rolled back.</p>

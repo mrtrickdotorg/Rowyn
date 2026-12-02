@@ -17,10 +17,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "docker.io/library/ubuntu:26.10"
+TAG = "docker.io/library/ubuntu:27.04"
 REGISTRY = "https://registry-1.docker.io"
 REPOSITORY = "library/ubuntu"
-REFERENCE = "26.10"
+REFERENCE = "27.04"
 PIN = re.compile(r"^docker\.io/library/ubuntu@sha256:[0-9a-f]{64}$")
 PIN_TEXT = re.compile(r"docker\.io/library/ubuntu@sha256:[0-9a-f]{64}")
 # Every surface that carries a copy of the same official Ubuntu image moves

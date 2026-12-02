@@ -96,7 +96,7 @@ class ScrubTests(unittest.TestCase):
         text = ("Linux version 6.18.44-generic (gcc 15.2.0) #1 SMP\n"
                 "Oct 31 12:34:56 systemd[1]: Started Session 4 of User.\n"
                 "/usr/lib/modules/6.18.0/kernel/drivers/gpu/drm/amd/amdgpu/amdgpu.ko\n"
-                "PRETTY_NAME=Rowyn 26.10 VARIANT=kde 1.2.3 nvidia-open amdgpu\n"
+                "PRETTY_NAME=Rowyn 27.04 VARIANT=kde 1.2.3 nvidia-open amdgpu\n"
                 "a failed unit: foo.service loaded failed failed Foo")
         self.assertEqual(s(text), text)
 
@@ -117,7 +117,7 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(url.startswith("https://github.com/mrtrickdotorg/Rowyn/issues/new?title="))
 
     def test_url_encoded_summary(self):
-        url = report.build_issue_url("Rowyn: a b", report.summary_body({"os": "Rowyn 26.10"}))
+        url = report.build_issue_url("Rowyn: a b", report.summary_body({"os": "Rowyn 27.04"}))
         self.assertNotIn(" ", url)
         self.assertNotIn("\n", url)
 

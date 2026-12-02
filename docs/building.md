@@ -1,12 +1,12 @@
 # Building Rowyn and its installer
 
-Rowyn has two build products: an Ubuntu bootc desktop image and an Ubuntu live ISO that installs a specific signed image. The live system, compiler toolchains, and ISO assembly environment use Ubuntu 26.10.
+Rowyn has two build products: an Ubuntu bootc desktop image and an Ubuntu live ISO that installs a specific signed image. The live system, compiler toolchains, and ISO assembly environment use Ubuntu 27.04.
 
 ## Build the OS image
 
 The Ubuntu base image is pinned by digest in `Containerfile` and in
 `.github/workflows/installer-iso.yml`; `build/ubuntu-pin-bump.py` resolves the
-`ubuntu:26.10` tag and moves both pins together. `.github/workflows/ubuntu-pin.yml`
+`ubuntu:27.04` tag and moves both pins together. `.github/workflows/ubuntu-pin.yml`
 runs that daily, validates the result and commits it to `main`, so the normal
 main-branch runs rebuild, smoke-test and sign a freshly pinned payload. To bump
 it by hand, run `python3 build/ubuntu-pin-bump.py --apply "$(python3
@@ -28,7 +28,7 @@ The Containerfile builds bootc from the fetched source with offline Cargo depend
 ### Development workspace
 
 Hub's Development page manages one dedicated rootless Distrobox named
-`rowyn-ubuntu-dev`, based on Ubuntu 26.10. It refuses to take ownership of an
+`rowyn-ubuntu-dev`, based on Ubuntu 27.04. It refuses to take ownership of an
 existing box with that name rather than modifying a box the user already
 owns. The image reference is digest-pinned, and the container installs the
 USN-8996-1 (CVE-2026-109518) apt before any preset installs packages, so
@@ -49,7 +49,7 @@ packages on the native host. No live container operations are part of source val
 - **Getting started:** the optional Dashboard checklist persists manual completion/skips, can be dismissed, and can always be resumed. It launches no setup operations automatically and reports when preferences cannot be saved.
 - **Support reports:** explicit collection preserves validated public build/image provenance while redacting other sensitive output. Preview before copying or saving; no report is uploaded automatically. Native report files are private and do not overwrite an existing file.
 
-The image explicitly includes `kup-backup`, `bup`, `rsync`, and `kde-config-flatpak`. Ubuntu 26.10 ships Kup as `kcm_kup` and Flatpak permissions as `kcm_app-permissions`; these are checked against installed module metadata rather than guessed from older Ubuntu releases. CI passes the input-scoped source revision — the last commit that changed the image inputs (`ROWYN_IMAGE_INPUT_PATHSPEC` in `.github/workflows/build.yml`; see "Cross-commit stability" in `docs/updates.md`) — to `shared/write-build-info.py`; a local build without `ROWYN_SOURCE_REVISION` records an unknown revision rather than inventing one.
+The image explicitly includes `kup-backup`, `bup`, `rsync`, and `kde-config-flatpak`. Ubuntu 27.04 ships Kup as `kcm_kup` and Flatpak permissions as `kcm_app-permissions`; these are checked against installed module metadata rather than guessed from older Ubuntu releases. CI passes the input-scoped source revision — the last commit that changed the image inputs (`ROWYN_IMAGE_INPUT_PATHSPEC` in `.github/workflows/build.yml`; see "Cross-commit stability" in `docs/updates.md`) — to `shared/write-build-info.py`; a local build without `ROWYN_SOURCE_REVISION` records an unknown revision rather than inventing one.
 
 Automated validation uses fixtures for package execution, configuration, commands, and redaction. Real preset installation/cancellation, Dolphin/Wayland launching, backup/restore, desktop notification delivery, and physical-device behavior remain installed-system qualification tasks; automated tests do not certify them.
 
@@ -98,7 +98,7 @@ export IMAGE_DIGEST='sha256:REPLACE_WITH_VERIFIED_PAYLOAD_DIGEST'
 export IMAGE_REF="ghcr.io/mrtrickdotorg/rowyn:${SOURCE_TAG}"
 export UPSTREAM_SOURCE_DIR=/path/to/upstream
 export UPSTREAM_INSTALLER_COMMIT=2baf8496b5aa904c0784f4290df743ee17edae48
-export UBUNTU_LIVE_IMAGE=docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+export UBUNTU_LIVE_IMAGE=docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd
 ROWYN_CUSTOM_INSTALLER_PREFLIGHT=1 ./build/custom-installer-iso.sh
 ./build/custom-installer-iso.sh
 ```

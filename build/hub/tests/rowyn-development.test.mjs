@@ -13,7 +13,7 @@ const m = await import(pathToFileURL(out).href);
 test('managed image is digest-pinned and names the apt security floor', () => {
   assert.match(m.DEVELOPMENT_IMAGE, /^docker\.io\/library\/ubuntu@sha256:[0-9a-f]{64}$/);
   assert.equal(m.APT_FLOOR, '3.3.3ubuntu0.1');
-  assert.match(m.DEVELOPMENT_IMAGE_LABEL, /Ubuntu 26\.10/);
+  assert.match(m.DEVELOPMENT_IMAGE_LABEL, /Ubuntu 27\.04/);
 });
 
 test('page states the digest pin and the pre-preset apt upgrade', async () => {

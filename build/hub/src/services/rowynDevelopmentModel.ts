@@ -209,12 +209,12 @@ export function presetOperation(id: string): `preset:${string}` | null {
   return DEVELOPMENT_PRESETS.some(preset => preset.id === id) ? `preset:${id}` : null;
 }
 
-// Digest-pinned: the 26.10 tag moves, and a moving tag cannot be a security
+// Digest-pinned: the 27.04 tag moves, and a moving tag cannot be a security
 // boundary. No published Ubuntu image carries the USN-8996-1 apt fix yet, so
 // the managed container also upgrades apt before any preset installs packages.
 export const DEVELOPMENT_IMAGE =
-  'docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd';
-export const DEVELOPMENT_IMAGE_LABEL = 'Ubuntu 26.10 (digest-pinned)';
+  'docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd';
+export const DEVELOPMENT_IMAGE_LABEL = 'Ubuntu 27.04 (digest-pinned)';
 export const APT_FLOOR = '3.3.3ubuntu0.1';
 export const POLL_LIMIT = 1800;
 export const DELETE_WARNING = 'Deleting the container loses installed packages; running processes are stopped and your shared home directory is retained; deletion does not roll back files.';

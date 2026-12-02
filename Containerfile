@@ -2,7 +2,7 @@
 #
 # Structure adapted from Bootcrew's ubuntu-bootc (Apache-2.0; see NOTICE and
 # the vendored scripts under shared/). Differences from upstream Bootcrew:
-#   - base is the latest Ubuntu release (26.10, digest-pinned), not 25.10 "questing"
+#   - base is the latest Ubuntu release (27.04, digest-pinned), not 25.10 "questing"
 #   - Rowyn identity in /usr/lib/os-release
 #   - no baked-in login users: the base image's `ubuntu` account is
 #     removed, and the only interactive account on an installed system is
@@ -24,13 +24,14 @@ COPY build-assets/ /assets
 
 # Digest-pinned; must equal UBUNTU_LIVE_IMAGE in .github/workflows/installer-iso.yml
 # (build/ubuntu-only-check.py enforces this). The guard makes a wrong digest fail fast.
-FROM docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd AS base
-RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 26.10
+FROM docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd AS base
+RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 27.04
 
-# USN-8996-1 (CVE-2026-109518): no published Ubuntu 26.10 image carries the APT
-# fix yet, and every layer below installs packages over the image's plain-HTTP
-# archive sources with the default Acquire::Retries. Take the fixed apt from the
-# security archive before anything else runs, and fail closed if it is absent.
+# USN-8996-1 (CVE-2026-109518): a published base image can still carry a
+# pre-fix APT, and every layer below installs packages over the image's
+# plain-HTTP archive sources with the default Acquire::Retries. Take the
+# fixed apt from the security archive before anything else runs, and fail
+# closed if it is absent.
 RUN apt-get update && \
     apt-get install -y --only-upgrade apt && \
     installed=$(dpkg-query -W -f='${Version}' apt) && \

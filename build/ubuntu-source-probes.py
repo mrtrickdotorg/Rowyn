@@ -53,7 +53,7 @@ fn only_the_pinned_release_matches_the_gate() {
     let first = if hex.as_bytes()[0] == b'a' { 'b' } else { 'a' };
     let other_digest = format!("ghcr.io/mrtrickdotorg/rowyn@sha256:{first}{}", &hex[1..]);
     for candidate in [ROWYN_UPDATE_TARGET, other_digest.as_str(),
-                      "docker.io/library/ubuntu:26.10",
+                      "docker.io/library/ubuntu:27.04",
                       "docker://ghcr.io/mrtrickdotorg/rowyn:stable"] {
         assert_ne!(source_reference(candidate).unwrap(), gate, "{candidate}");
     }

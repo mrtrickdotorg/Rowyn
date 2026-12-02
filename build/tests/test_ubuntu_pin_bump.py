@@ -40,7 +40,7 @@ class UbuntuPinBump(unittest.TestCase):
             self.assertEqual(module.pinned(root), replacement)
             self.assertFalse(module.apply(root, replacement), "second apply must be a no-op")
             with self.assertRaises(module.PinError):
-                module.apply(root, "docker.io/library/ubuntu:26.10")
+                module.apply(root, "docker.io/library/ubuntu:27.04")
 
     def test_scheduled_workflow_moves_pins_and_commits_to_main(self):
         module = load()

@@ -746,7 +746,7 @@ jobs:
               exit 1
             fi
             distrobox-create --help > /tmp/rowyn-distrobox-help
-            grep -F "default: docker.io/library/ubuntu:26.10" /tmp/rowyn-distrobox-help
+            grep -F "default: docker.io/library/ubuntu:27.04" /tmp/rowyn-distrobox-help
             test "$(netplan get network.renderer)" = NetworkManager
             netplan generate --root-dir /
             test -s /etc/NetworkManager/system-connections/rowyn-wired.nmconnection

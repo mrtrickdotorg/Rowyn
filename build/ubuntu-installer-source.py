@@ -909,11 +909,12 @@ pub(crate) fn run_output_timeout_capture(
 ''')
     daemon.write_text(text)
     # Ubuntu 26.10 (stonking) packaging moved ntfsfix and the btrfs CLI
-    # from /usr/sbin to /usr/bin; upstream invokes both by the old
-    # absolute paths. Verified against the archive debs: ntfs-3g
-    # 1:2026.7.7-2 ships ./usr/bin/ntfsfix (and keeps ntfsresize in
-    # /usr/sbin, so that path stays), btrfs-progs 7.1-1 ships
-    # ./usr/bin/btrfs (only mkfs.btrfs/fsck.btrfs remain in /usr/sbin).
+    # from /usr/sbin to /usr/bin, and 27.04 (tenacious) keeps them
+    # there; upstream invokes both by the old absolute paths. Verified
+    # against the tenacious archive debs: ntfs-3g 1:2026.9.28-2ubuntu1
+    # ships ./usr/bin/ntfsfix (and keeps ntfsresize in /usr/sbin, so
+    # that path stays), btrfs-progs 7.3-1 ships ./usr/bin/btrfs (only
+    # mkfs.btrfs/fsck.btrfs remain in /usr/sbin).
     # Repoint every invocation — the daemon's NTFS dirty-bit attestation
     # probe and the disk helper's subvolume operations, including the
     # in-file unit-test argv expectations — or the resize path fails on

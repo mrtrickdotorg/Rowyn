@@ -34,7 +34,7 @@ const KCM_DIRS: &[&str] = &[
 
 // Plasma 5's kde-config-flatpak ships the permissions panel under this name.
 const FLATPAK_ALTERNATES: &[&str] = &["kcm_flatpak"];
-// Ubuntu 26.10 packages Power management as the profiles configuration KCM;
+// Ubuntu 27.04 packages Power management as the profiles configuration KCM;
 // retain the traditional PowerDevil id as a fixed-allowlist compatibility fallback.
 const POWER_ALTERNATES: &[&str] = &["kcm_powerdevil"];
 
@@ -49,7 +49,7 @@ fn settings_module(target: &str) -> Result<&'static str, String> {
         "bluetooth" => Ok("kcm_bluetooth"),
         "wifi" => Ok("kcm_networkmanagement"),
         "audio" => Ok("kcm_pulseaudio"),
-        // The packaged Power management panel on Ubuntu 26.10 is the profiles
+        // The packaged Power management panel on Ubuntu 27.04 is the profiles
         // configuration KCM; older KDE installs may expose the traditional id.
         "power" => Ok("kcm_powerdevilprofilesconfig"),
         "displays" => Ok("kcm_kscreen"),
@@ -58,7 +58,7 @@ fn settings_module(target: &str) -> Result<&'static str, String> {
         // Adding a queue is the panel's job; the Work page only reads what
         // exists and sends one confirmed test page to it.
         "printers" => Ok("kcm_printer_manager"),
-        // Ubuntu 26.10 kde-config-flatpak filelist ships kcm_app-permissions.
+        // Ubuntu 27.04 kde-config-flatpak filelist ships kcm_app-permissions.
         "flatpak-permissions" => Ok("kcm_app-permissions"),
         _ => Err("Unsupported settings target.".into()),
     }

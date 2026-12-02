@@ -19,12 +19,12 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 const NAME: &str = "rowyn-deb";
-// Same digest pin as the development environment: the 26.10 tag moves,
+// Same digest pin as the development environment: the 27.04 tag moves,
 // and a moving tag cannot decide which image a managed environment is
 // verified against. build/tests pin the two modules to the same digest.
 const IMAGE: &str =
-    "docker.io/library/ubuntu@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd";
-const IMAGE_TAG_ALIAS: &str = "docker.io/library/ubuntu:26.10";
+    "docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd";
+const IMAGE_TAG_ALIAS: &str = "docker.io/library/ubuntu:27.04";
 // USN-8996-1 (CVE-2026-109518): no published Ubuntu image carries this
 // fix yet, so the managed container installs the fixed apt itself
 // before any package operation.

@@ -3,7 +3,7 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . /etc/os-release
-[[ "$ID" == ubuntu && "$VERSION_ID" == 26.10 ]] || exit 1
+[[ "$ID" == ubuntu && "$VERSION_ID" == 27.04 ]] || exit 1
 : "${INSTALL_SOURCE_IMAGE:?}"
 [[ "$INSTALL_SOURCE_IMAGE" =~ ^ghcr\.io/mrtrickdotorg/rowyn@sha256:[0-9a-f]{64}$ ]] || exit 1
 digest="${INSTALL_SOURCE_IMAGE##*@}"

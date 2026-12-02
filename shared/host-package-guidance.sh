@@ -109,7 +109,7 @@ Rowyn's installed host is an immutable system image; this package change was not
 
 For graphical applications, open Discover and install the Flatpak app from Flathub.
 For command-line or development packages, use an Ubuntu Distrobox instead:
-  distrobox create --name ubuntu-dev --image docker.io/library/ubuntu:26.10
+  distrobox create --name ubuntu-dev --image docker.io/library/ubuntu:27.04
   distrobox enter ubuntu-dev
   sudo apt-get update
   sudo apt-get install <package>
@@ -166,7 +166,7 @@ Rowyn's installed host is an immutable system image; this package change was not
 Installing a .deb or changing dpkg's package state on the host is not how .debs are installed on Rowyn: open the .deb from your file manager (or the Hub's Apps page) and Rowyn installs supported app .debs into its dedicated app container instead; system packages are refused there with the reason.
 For graphical applications, open Discover and install the Flatpak app from Flathub.
 For command-line or development packages, use an Ubuntu Distrobox instead:
-  distrobox create --name ubuntu-dev --image docker.io/library/ubuntu:26.10
+  distrobox create --name ubuntu-dev --image docker.io/library/ubuntu:27.04
   distrobox enter ubuntu-dev
   sudo apt-get update
   sudo apt-get install <package>

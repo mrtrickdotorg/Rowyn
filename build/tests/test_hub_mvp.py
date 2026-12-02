@@ -102,7 +102,7 @@ class DevelopmentImagePin(unittest.TestCase):
                        "apt_floor_command", "--compare-versions"):
             self.assertIn(needle, native)
         self.assertIn("3.3.3ubuntu0.1", model)
-        self.assertNotIn("ubuntu:26.10'", model)
+        self.assertNotIn("ubuntu:27.04'", model)
 
 
 class MvpDevelopment(unittest.TestCase):

@@ -125,9 +125,10 @@ class InstallerAlongsideQualificationTests(unittest.TestCase):
 
     def test_port_script_repoints_moved_ubuntu_runtime_tools(self):
         # Ubuntu 26.10 (stonking) packaging moved ntfsfix and the btrfs
-        # CLI from /usr/sbin to /usr/bin — verified against the archive
-        # debs (ntfs-3g 1:2026.7.7-2: ./usr/bin/ntfsfix, ntfsresize
-        # stays in /usr/sbin; btrfs-progs 7.1-1: ./usr/bin/btrfs, only
+        # CLI from /usr/sbin to /usr/bin, and 27.04 (tenacious) keeps
+        # them there — verified against the tenacious archive debs
+        # (ntfs-3g 1:2026.9.28-2ubuntu1: ./usr/bin/ntfsfix, ntfsresize
+        # stays in /usr/sbin; btrfs-progs 7.3-1: ./usr/bin/btrfs, only
         # mkfs.btrfs/fsck.btrfs in /usr/sbin). The port must repoint
         # upstream's absolute-path invocations of both, count-asserted,
         # or the generated daemon/disk helper call paths that do not
@@ -153,10 +154,11 @@ class InstallerAlongsideQualificationTests(unittest.TestCase):
         # The resize path shells out to these by absolute path; the
         # preflight (run in Prepare, before any mutation) must require
         # them, and the live image must install their packages. Paths
-        # are the ones the Ubuntu 26.10 (stonking) archive debs ship —
-        # ntfs-3g 1:2026.7.7-2 puts ntfsfix in /usr/bin and keeps
-        # ntfsresize in /usr/sbin; btrfs-progs 7.1-1 puts the btrfs CLI
-        # in /usr/bin (only mkfs.btrfs/fsck.btrfs stay in /usr/sbin).
+        # are the ones the Ubuntu 27.04 (tenacious) archive debs ship —
+        # ntfs-3g 1:2026.9.28-2ubuntu1 puts ntfsfix in /usr/bin and
+        # keeps ntfsresize in /usr/sbin; btrfs-progs 7.3-1 puts the
+        # btrfs CLI in /usr/bin (only mkfs.btrfs/fsck.btrfs stay in
+        # /usr/sbin).
         # The /usr/sbin forms of ntfsfix/btrfs do not exist there; the
         # old tuple failed the ISO's configure-live preflight on them.
         for binary in ("/usr/sbin/ntfsresize", "/usr/bin/ntfsfix",
@@ -354,8 +356,9 @@ class PinnedInstallerJunkCutTests(unittest.TestCase):
             daemon = (src / "installer_daemon.rs").read_text()
             self.assertIn("fn stamp_ntfs_attestation", daemon)
             self.assertIn("fn ntfs_volume_is_clean", daemon)
-            # Ubuntu 26.10 ships ntfsfix in /usr/bin, not /usr/sbin
-            # (ntfs-3g 1:2026.7.7-2 deb listing); the port repoints the
+            # Ubuntu 27.04 ships ntfsfix in /usr/bin, not /usr/sbin
+            # (ntfs-3g 1:2026.9.28-2ubuntu1 deb listing); the port
+            # repoints the
             # daemon's attestation probe.
             self.assertIn('"/usr/bin/ntfsfix"', daemon)
             self.assertNotIn('"/usr/sbin/ntfsfix"', daemon)
@@ -366,7 +369,8 @@ class PinnedInstallerJunkCutTests(unittest.TestCase):
             disk = (src / "installer_disk.rs").read_text()
             self.assertIn('"/usr/sbin/ntfsresize"', disk)
             # The btrfs CLI likewise moved to /usr/bin in Ubuntu 26.10
-            # (btrfs-progs 7.1-1 deb listing); the port repoints every
+            # and stays there in 27.04 (btrfs-progs 7.3-1 deb listing);
+            # the port repoints every
             # subvolume invocation in the disk helper.
             self.assertIn('"/usr/bin/btrfs"', disk)
             self.assertNotIn('"/usr/sbin/btrfs"', disk)

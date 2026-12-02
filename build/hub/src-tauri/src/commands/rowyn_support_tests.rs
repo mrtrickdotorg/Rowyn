@@ -5,9 +5,9 @@ fn trusted_metadata_and_status_are_narrowly_parsed() {
     let rev = "0123456789abcdef0123456789abcdef01234567";
     assert_eq!(
         parse_build_info(&format!(
-            r#"{{"source_revision":"{rev}","image_version":"26.10"}}"#
+            r#"{{"source_revision":"{rev}","image_version":"27.04"}}"#
         )),
-        (Some(rev.into()), Some("26.10".into()))
+        (Some(rev.into()), Some("27.04".into()))
     );
     assert_eq!(
         parse_build_info(r#"{"source_revision":"not-a-revision","image_version":"../private"}"#),

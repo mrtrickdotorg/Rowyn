@@ -125,7 +125,7 @@ class InstalledAppsTests(unittest.TestCase):
             self.assertTrue(config.is_file())
             text = config.read_text()
             self.assertIn('container_manager="podman"', text)
-            self.assertIn('container_image_default="docker.io/library/ubuntu:26.10"', text)
+            self.assertIn('container_image_default="docker.io/library/ubuntu:27.04"', text)
             self.assertNotIn("fedora", text.lower())
             self.assertNotIn("container_root=1", text)
 
@@ -165,7 +165,7 @@ distrobox-create --help
         self.assertIn(" * flatpak-backend", result.stdout)
         self.assertNotIn(" * packagekit-backend", result.stdout)
         self.assertNotIn(" * snap-backend", result.stdout)
-        self.assertIn("default: docker.io/library/ubuntu:26.10", result.stdout)
+        self.assertIn("default: docker.io/library/ubuntu:27.04", result.stdout)
 
     def test_image_smoke_checks_real_flatpak_and_discover_backends(self):
         smoke = (ROOT / ".github/workflows/build.yml").read_text()

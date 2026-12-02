@@ -28,8 +28,8 @@ class ProvenanceFixtures(unittest.TestCase):
         report._PUBLIC_VALUES.clear()
 
     def test_build_metadata_requires_exact_revision_and_bounded_json(self):
-        self.assertEqual(report.parse_build_info(json.dumps({"source_revision": REV, "image_version": "26.10"})), [REV])
-        self.assertEqual(report.parse_build_info(json.dumps({"source_revision": "../private", "image_version": "26.10"})), [])
+        self.assertEqual(report.parse_build_info(json.dumps({"source_revision": REV, "image_version": "27.04"})), [REV])
+        self.assertEqual(report.parse_build_info(json.dumps({"source_revision": "../private", "image_version": "27.04"})), [])
         self.assertEqual(report.parse_build_info("{" + " " * 17000), [])
 
     def test_public_image_refs_validate_exact_repository_and_full_digest(self):
@@ -39,7 +39,7 @@ class ProvenanceFixtures(unittest.TestCase):
         self.assertEqual(report.public_image_values(" " * 66000), [])
 
     def test_gather_reads_only_fixed_bounded_sources_and_guard_command(self):
-        build = json.dumps({"source_revision": REV, "image_version": "26.10"})
+        build = json.dumps({"source_revision": REV, "image_version": "27.04"})
         def fake_read(path, limit=20000):
             if path == "/usr/share/rowyn/build-info.json":
                 self.assertEqual(limit, 16384)
@@ -115,7 +115,7 @@ class ProvenanceFixtures(unittest.TestCase):
         self.assertIn("exceeded 65536-byte limit", output)
 
     def test_build_metadata_is_rendered_and_read_is_bytes_bounded(self):
-        build = json.dumps({"source_revision": REV, "image_version": "26.10"})
+        build = json.dumps({"source_revision": REV, "image_version": "27.04"})
         def fake_read(path, limit=20000):
             if path == "/usr/share/rowyn/build-info.json":
                 self.assertEqual(limit, 16384)
@@ -124,7 +124,7 @@ class ProvenanceFixtures(unittest.TestCase):
         with mock.patch.object(report, "read_file", side_effect=fake_read), mock.patch.object(report, "run", return_value=(True, "fixture")):
             sections, _ = report.gather(False)
         self.assertIn(REV, dict(sections)["Build metadata"])
-        self.assertIn("26.10", dict(sections)["Build metadata"])
+        self.assertIn("27.04", dict(sections)["Build metadata"])
 
     def test_private_write_is_exclusive(self):
         import tempfile

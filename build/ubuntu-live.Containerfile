@@ -11,7 +11,7 @@ RUN test "$(. /usr/lib/os-release; echo "$ID_LIKE")" = 'ubuntu debian' && \
 
 FROM ${UBUNTU_IMAGE} AS compiler
 ENV DEBIAN_FRONTEND=noninteractive CARGO_BUILD_JOBS=4
-RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 26.10 && \
+RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 27.04 && \
     apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates build-essential cargo rustc pkg-config nodejs npm python3 \
       libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev \
@@ -39,7 +39,7 @@ FROM ${UBUNTU_IMAGE} AS live
 ENV DEBIAN_FRONTEND=noninteractive DRACUT_NO_XATTR=1
 # casper/initramfs-tools are for the live OS only. Installed Rowyn retains its
 # signed payload kernel and bootc/dracut initramfs; those are not regenerated.
-RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 26.10 && \
+RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 27.04 && \
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && \
     apt-get update && apt-get install -y --no-install-recommends \
       linux-image-generic linux-firmware casper initramfs-tools systemd-sysv systemd-resolved \
