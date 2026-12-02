@@ -39,12 +39,59 @@ SUBSTITUTED_DEBS = frozenset({
     "plasma-welcome",
 })
 
+# Packages renamed in the Ubuntu 27.04 (tenacious) archive relative to
+# the 26.10 reference set: soname and versioned-library bumps where the
+# old name no longer exists at all, so installing the reference name
+# fails with "Unable to locate package". The reference manifest stays
+# byte-identical to the official 26.10 file; the rename lives here,
+# next to SUBSTITUTED_DEBS, so install and parity verification resolve
+# the same successor names. Verified against the tenacious archive on
+# 2026-12-02: every key is absent from tenacious and every value is
+# present (the FFmpeg 8.1 -> 9.0 and Boost 1.90 -> 1.92 transitions,
+# the Perl 5.42 -> 5.44 pair, and single-library soname bumps).
+RENAMED_DEBS = {
+    "libavcodec62": "libavcodec63",
+    "libavdevice62": "libavdevice63",
+    "libavfilter11": "libavfilter12",
+    "libavformat62": "libavformat63",
+    "libavutil60": "libavutil61",
+    "libboost-chrono1.90.0": "libboost-chrono1.92.0",
+    "libboost-filesystem1.90.0": "libboost-filesystem1.92.0",
+    "libboost-iostreams1.90.0": "libboost-iostreams1.92.0",
+    "libboost-locale1.90.0": "libboost-locale1.92.0",
+    "libboost-program-options1.90.0": "libboost-program-options1.92.0",
+    "libboost-python1.90.0": "libboost-python1.92.0",
+    "libboost-thread1.90.0": "libboost-thread1.92.0",
+    "libimath-3-1-29t64": "libimath-3-2-30",
+    "libixml11t64": "libixml22",
+    "libmpvqt3": "libmpvqt4",
+    "libntfs-3g90": "libntfs-3g91",
+    "libopenjph0.28": "libopenjph0.33",
+    "libperl5.42": "libperl5.44",
+    "libsimdutf33": "libsimdutf39",
+    "libswresample6": "libswresample7",
+    "libswscale9": "libswscale10",
+    "libunibreak7": "libunibreak8",
+    "libupnp17t64": "libupnp22",
+    "perl-modules-5.42": "perl-modules-5.44",
+}
+
 
 def expected_debs(package_set):
     unknown = sorted(SUBSTITUTED_DEBS - set(package_set.debs))
     if unknown:
         raise ValueError("Substituted packages absent from the reference manifest: " + ", ".join(unknown))
-    return [name for name in package_set.debs if name not in SUBSTITUTED_DEBS]
+    renamed_absent = sorted(set(RENAMED_DEBS) - set(package_set.debs))
+    if renamed_absent:
+        raise ValueError("Renamed packages absent from the reference manifest: " + ", ".join(renamed_absent))
+    collisions = sorted(set(RENAMED_DEBS.values()) & set(package_set.debs))
+    if collisions:
+        raise ValueError("Rename targets already present in the reference manifest: " + ", ".join(collisions))
+    return [
+        RENAMED_DEBS.get(name, name)
+        for name in package_set.debs
+        if name not in SUBSTITUTED_DEBS
+    ]
 ARCHITECTURE = "amd64"
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*\Z")
 SNAP_NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")

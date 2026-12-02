@@ -193,7 +193,7 @@ class KubuntuDesktopLivePackageParityTests(unittest.TestCase):
             if arguments[0] == "/usr/bin/apt-get":
                 return ""
             if arguments[0] == "/usr/bin/dpkg-query":
-                return "".join(f"{name}\n" for name in package_set.debs)
+                return "".join(f"{name}\n" for name in self.packages.expected_debs(package_set))
             raise AssertionError("unexpected command: " + str(arguments))
 
         self.packages.install_deb_packages(self.manifest, runner=fake_runner)
@@ -209,6 +209,23 @@ class KubuntuDesktopLivePackageParityTests(unittest.TestCase):
         # the official set but must never reach apt either.
         self.assertNotIn("plasma-welcome", calls[0][4:])
         self.assertIn("plasma-welcome", package_set.debs)
+
+    def test_renamed_reference_packages_resolve_to_their_tenacious_successors(self):
+        package_set = self.packages.verify_reference_manifest(self.manifest)
+        expected = self.packages.expected_debs(package_set)
+        # Every rename key is a real reference package, no key survives
+        # into the install set, and every successor replaces it. The
+        # count is unchanged: a rename is not a drop.
+        self.assertEqual(len(expected), 2166)
+        for old, new in self.packages.RENAMED_DEBS.items():
+            self.assertIn(old, package_set.debs)
+            self.assertNotIn(old, expected)
+            self.assertIn(new, expected)
+        self.assertFalse(set(self.packages.RENAMED_DEBS) & set(self.packages.RENAMED_DEBS.values()))
+        # The two transitions that motivated the map, pinned by name:
+        # FFmpeg 8.1 -> 9.0 and Boost 1.90 -> 1.92 in the 27.04 archive.
+        self.assertEqual(self.packages.RENAMED_DEBS["libavcodec62"], "libavcodec63")
+        self.assertEqual(self.packages.RENAMED_DEBS["libboost-thread1.90.0"], "libboost-thread1.92.0")
 
     def test_run_checked_error_includes_stdout_tail_where_dpkg_names_the_failing_package(self):
         completed = subprocess.CompletedProcess(
