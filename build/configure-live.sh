@@ -21,6 +21,10 @@ mkdir -p "$TUF_ROOT" /usr/share/rowyn
 /usr/bin/rowyn-cosign verify \
     --certificate-identity https://github.com/mrtrickdotorg/Rowyn/.github/workflows/build.yml@refs/heads/main \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com "$INSTALL_SOURCE_IMAGE"
+# bootc install enforces /etc/containers/policy.json, which trusts only
+# /rowyn/update.pub. Refuse to ship an ISO whose installation source lacks
+# that signature; the failure would otherwise only appear at install time.
+/usr/bin/rowyn-cosign verify --key /rowyn/update.pub "$INSTALL_SOURCE_IMAGE"
 /usr/bin/rowyn-cosign download signature "$INSTALL_SOURCE_IMAGE" > /var/tmp/rowyn-signatures.json
 jq -cs --arg digest "$digest" '{digest:$digest, signatures:.}' /var/tmp/rowyn-signatures.json \
     > /usr/share/rowyn/image.sig.bundle.json

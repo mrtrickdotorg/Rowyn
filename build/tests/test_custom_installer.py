@@ -376,6 +376,9 @@ class UbuntuGuardTests(unittest.TestCase):
         self.assertIn('source_image="ghcr.io/mrtrickdotorg/rowyn@${IMAGE_DIGEST}"', adapter)
         self.assertIn('INSTALL_SOURCE_IMAGE" =~ ^ghcr\\.io/mrtrickdotorg/rowyn@sha256:', live)
         self.assertIn('--certificate-identity https://github.com/mrtrickdotorg/Rowyn/.github/workflows/build.yml@refs/heads/main', live)
+        # bootc install enforces the key policy, so the source the ISO ships
+        # must carry the update-key signature before the ISO is assembled.
+        self.assertIn('/usr/bin/rowyn-cosign verify --key /rowyn/update.pub "$INSTALL_SOURCE_IMAGE"', live)
         self.assertIn('target_image="ghcr.io/mrtrickdotorg/rowyn:stable"', adapter)
         self.assertIn('INSTALL_TARGET_IMAGE', adapter)
         self.assertIn('target_image="ghcr.io/mrtrickdotorg/rowyn:stable"', live)

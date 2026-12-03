@@ -182,7 +182,7 @@ The fixed payload signing identity is:
 https://github.com/mrtrickdotorg/Rowyn/.github/workflows/build.yml@refs/heads/main
 ```
 
-`installer-iso.yml` runs after a successful trusted main image release. It checks the upstream run through the GitHub API, reads only that run's image metadata artifact, checks its SHA/run binding, and verifies the image signer before privileged work. The installation source is the immutable digest at `ghcr.io/mrtrickdotorg/rowyn@sha256:…`; the installed updater targets `ghcr.io/mrtrickdotorg/rowyn:stable`. Tags are provenance labels, not installation-source selectors.
+`installer-iso.yml` runs after a successful trusted main image release. It checks the upstream run through the GitHub API, reads only that run's image metadata artifact, checks its SHA/run binding, and verifies the image signer before privileged work. The installation source is the immutable digest at `ghcr.io/mrtrickdotorg/rowyn@sha256:…`; the installed updater targets `ghcr.io/mrtrickdotorg/rowyn:stable`. Tags are provenance labels, not installation-source selectors. Because `bootc install` enforces `/etc/containers/policy.json` and that policy trusts only `keys/update.pub`, `promote` signs the installation-source digest with the update key as well as the promoted destination; the live build verifies that signature before assembling the ISO, so a source the key does not cover fails the build instead of the install.
 
 ### Promotion collision guard
 

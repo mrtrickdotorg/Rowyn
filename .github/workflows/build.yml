@@ -1092,6 +1092,35 @@ jobs:
             "docker://${DEST_IMAGE}:${GITHUB_SHA}-destination")"
           [[ "${published_digest}" == "${destination_digest}" ]]
 
+      # bootc install enforces the live ISO's /etc/containers/policy.json, and
+      # that policy trusts only keys/update.pub. The ISO installs the exact
+      # build digest above, not the destination, so that digest must carry the
+      # update-key signature too: otherwise every install stops at the image
+      # phase with "None of the signatures were accepted".
+      - name: Sign exact install-source image with update-channel key
+        shell: bash --noprofile --norc -euo pipefail {0}
+        env:
+          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ROWYN_UPDATE_SIGNING_KEY: ${{ secrets.ROWYN_UPDATE_SIGNING_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.ROWYN_UPDATE_SIGNING_PASSWORD }}
+          GHCR_USERNAME: ${{ github.actor }}
+        run: |
+          test -n "${IMAGE_REF}"
+          [[ "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test -s "keys/update.pub"
+          test -n "${GHCR_TOKEN}"
+          test -n "${ROWYN_UPDATE_SIGNING_KEY}"
+          test -n "${COSIGN_PASSWORD}"
+          IMAGE_NAME="${IMAGE_REF%:*}"
+          [[ "${IMAGE_NAME}" == "ghcr.io/mrtrickdotorg/rowyn" ]]
+          printf '%s' "${GHCR_TOKEN}" | cosign login ghcr.io \
+            -u "${GHCR_USERNAME}" --password-stdin
+          cosign sign --yes --key env://ROWYN_UPDATE_SIGNING_KEY \
+            "${IMAGE_NAME}@${IMAGE_DIGEST}"
+          cosign verify --key keys/update.pub "${IMAGE_NAME}@${IMAGE_DIGEST}"
+
       - name: Sign exact destination image with update-channel key
         shell: bash --noprofile --norc -euo pipefail {0}
         env:

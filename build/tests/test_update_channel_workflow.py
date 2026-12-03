@@ -115,7 +115,10 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
                     self.assertEqual(
                         step["env"]["GHCR_USERNAME"], "${{ github.actor }}"
                     )
-        self.assertEqual(auth_steps, 7)
+        # Seven destination/build logins plus the install-source key signing
+        # step, which is the only place the exact build digest gets the
+        # update-key signature bootc install enforces.
+        self.assertEqual(auth_steps, 8)
         self.assertEqual(
             stage["outputs"]["destination_digest"],
             "${{ steps.build_destination.outputs.destination_digest }}",
@@ -333,6 +336,32 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         self.assertIn("--certificate-identity-regexp", sign_text)
         self.assertIn("--certificate-oidc-issuer", sign_text)
         self.assertNotIn("ROWYN_UPDATE_SIGNING_KEY", sign_text)
+
+    def test_install_source_carries_the_update_channel_signature(self):
+        """The ISO installs the build digest, and bootc enforces the key policy.
+
+        The update key stays out of the keyless `sign` job (see above), so the
+        only place the installation source can be signed for install-time
+        verification is `promote`, which already holds the key.
+        """
+        promote = self.workflow["jobs"]["promote"]
+        step = next(
+            step for step in promote["steps"]
+            if step["name"] == "Sign exact install-source image with update-channel key"
+        )
+        self.assertEqual(step["env"]["IMAGE_DIGEST"],
+                         "${{ needs.build.outputs.image_digest }}")
+        self.assertEqual(step["env"]["ROWYN_UPDATE_SIGNING_KEY"],
+                         "${{ secrets.ROWYN_UPDATE_SIGNING_KEY }}")
+        self.assertIn('"${IMAGE_NAME}@${IMAGE_DIGEST}"', step["run"])
+        self.assertIn("cosign sign --yes --key env://ROWYN_UPDATE_SIGNING_KEY",
+                      step["run"])
+        self.assertIn("cosign verify --key keys/update.pub", step["run"])
+        names = [item["name"] for item in promote["steps"]]
+        self.assertLess(
+            names.index(step["name"]),
+            names.index("Sign exact destination image with update-channel key"),
+        )
 
     def test_promotion_script_fails_closed_before_copy_when_public_key_is_missing(self):
         promote = self.workflow["jobs"]["promote"]
