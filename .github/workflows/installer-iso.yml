@@ -409,7 +409,7 @@ jobs:
           immutable-name: ${{ steps.r2stage.outputs.immutable }}
           pointer-name: ${{ steps.r2stage.outputs.pointer }}
           source-dir: ${{ steps.r2stage.outputs.stage }}
-          bucket: ${{ vars.R2_BUCKET || 'rowyn-releases' }}
+          bucket: ${{ vars.R2_BUCKET || 'kyth-releases' }}
           retention-keep: "5"
 
       - name: R2 download links

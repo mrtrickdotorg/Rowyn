@@ -166,7 +166,7 @@ sha256sum -c "${ISO}.sha256"
 The upload step skips with a notice when the secrets are missing, so builds never fail for lack of them. The maintainer sets, under repository Settings, Secrets and variables, Actions:
 
 - Secrets: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and either `R2_ACCOUNT_ID` or `R2_ENDPOINT_URL` (`https://<account-id>.r2.cloudflarestorage.com`).
-- Variables: `R2_BUCKET` (default `rowyn-releases`) and optionally `R2_PUBLIC_URL`, the bucket's public base URL (custom domain or `r2.dev`) used to print download links in the run summary. The bucket must be made publicly readable in Cloudflare for those links to work.
+- Variables: none required. The bucket defaults to `kyth-releases`, the bucket KythOS already publishes to, so a shared-bucket setup needs only the secrets; set `R2_BUCKET` only to point Rowyn at a different bucket. `R2_PUBLIC_URL` is optional, the bucket's public base URL (custom domain or `r2.dev`) used to print download links in the run summary; the bucket must be made publicly readable in Cloudflare for those links to work.
 
 After each successful upload, retention keeps the newest 5 immutable build sets per channel (ordered by the date, run and attempt in the key name) and deletes older ones whole. Channel pointers and every key that is not a Rowyn immutable build, including `kyth-live-*` objects in a shared bucket, are never deleted. A retention failure does not fail the build.
 

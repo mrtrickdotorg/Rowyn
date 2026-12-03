@@ -206,7 +206,7 @@ class WorkflowContractTests(unittest.TestCase):
                          {"contents": "read", "actions": "read", "id-token": "write"})
 
     def test_bucket_default_and_resigning(self):
-        self.assertIn("vars.R2_BUCKET || 'rowyn-releases'", self.text)
+        self.assertIn("vars.R2_BUCKET || 'kyth-releases'", self.text)
         self.assertIn("cosign sign-blob --yes --bundle", self.text)
         self.assertIn("vars.R2_PUBLIC_URL", self.text)
 
@@ -218,7 +218,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_action_validation_retention_and_ordering(self):
         self.assertIn(r"^https://[A-Za-z0-9.-]+\.r2\.cloudflarestorage\.com$", self.action_text)
         self.assertIn("AWS_DEFAULT_REGION: auto", self.action_text)
-        self.assertEqual(self.action["inputs"]["bucket"]["default"], "rowyn-releases")
+        self.assertEqual(self.action["inputs"]["bucket"]["default"], "kyth-releases")
         self.assertEqual(self.action["inputs"]["retention-keep"]["default"], "5")
         steps = self.action["runs"]["steps"]
         self.assertEqual(len(steps), 2)

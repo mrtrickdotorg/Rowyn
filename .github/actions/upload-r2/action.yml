@@ -32,7 +32,7 @@ inputs:
   bucket:
     description: R2 bucket name.
     required: false
-    default: rowyn-releases
+    default: kyth-releases
   retention-keep:
     description: Immutable ISO builds to keep per channel; older build sets are purged after upload.
     required: false
