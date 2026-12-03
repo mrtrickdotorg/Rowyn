@@ -250,6 +250,18 @@ class WorkflowGateTests(unittest.TestCase):
         for package in ("qemu-system-x86", "ovmf", "e2fsprogs", "xorriso"):
             self.assertIn(package, self.steps[smoke]["run"])
 
+    def test_an_unbootable_vm_fails_in_twenty_minutes_not_the_install_budget(self):
+        smoke = self.steps[self.names.index("Boot the installer ISO in QEMU and import the payload")]
+        boot_timeout = int(smoke["env"]["ROWYN_SMOKE_BOOT_TIMEOUT"])
+        total_timeout = int(smoke["env"]["ROWYN_SMOKE_TIMEOUT"])
+        self.assertEqual(boot_timeout, 1200)
+        self.assertEqual(total_timeout, 7200)
+        # The boot watchdog only applies until the guest speaks on the console;
+        # after that the install budget alone decides, so a slow but real
+        # import is not cut off at twenty minutes.
+        script = (ROOT / "build/iso-smoke.sh").read_text()
+        self.assertIn(">= BOOT_TIMEOUT )) && ! grep -aq 'ROWYN-SMOKE'", script)
+
     def test_the_long_install_has_room_in_the_job_timeout(self):
         self.assertGreaterEqual(self.workflow["jobs"]["iso"]["timeout-minutes"], 300)
         self.assertGreaterEqual(int(

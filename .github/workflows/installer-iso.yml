@@ -358,6 +358,13 @@ jobs:
         shell: bash --noprofile --norc -euo pipefail {0}
         env:
           ROWYN_SMOKE_EVIDENCE: output/iso-smoke
+          # No ROWYN-SMOKE line on the serial console means the firmware never
+          # loaded the kernel or systemd.run= never fired, so that has its own
+          # 20-minute watchdog instead of consuming the install budget. Once
+          # the guest prints, the full two hours below cover the payload pull
+          # and the import.
+          ROWYN_SMOKE_BOOT_TIMEOUT: "1200"
+          ROWYN_SMOKE_TIMEOUT: "7200"
         run: |
           # The ISO installs the exact digest in /etc/rowyn-installer.env and
           # bootc enforces that live system's containers signature policy,
