@@ -82,7 +82,7 @@ export ROWYN_TEST_UPSTREAM_REPO=/path/to/upstream
 
 `ROWYN_TEST_UBUNTU_APP_POLICY=1` and `ROWYN_TEST_UBUNTU_NETWORK_POLICY=1` enable the Ubuntu application and network policy fixtures. `ROWYN_TEST_UBUNTU_PACKAGE_CLOSURE=1` enables the more expensive package-closure check. See the tests for fixture image names and prerequisites; these checks need Podman and are not all enabled by default.
 
-Source validation does not replace booting the actual signed ISO, installing to a disposable disk, and booting that disk without the ISO.
+Source validation does not replace booting the actual signed ISO, installing to a disposable disk, and booting that disk without the ISO. CI's QEMU smoke test (below) covers the install up to the payload import in a virtual machine; booting the installed disk and physical hardware stay manual.
 
 ## Build a custom installer ISO
 
@@ -122,6 +122,12 @@ Ubuntu's `casper(7)` manual and the Ubuntu Community Help `LiveCDCustomization` 
 The enabled path is x86-64 UEFI, Secure Boot disabled, whole-disk Btrfs, without encryption. BIOS/CSM, Secure Boot/MOK enrollment, manual partitioning, Windows/NTFS resize, partition replacement, free-space installation, and TPM encryption are disabled. The daemon rejects unsupported paths as well as the UI, including the separate manual-disk mutation API.
 
 Recorded acceptance for ISO run `40594582203` covered installation to a disposable UEFI VM disk, disk-only desktop boot, networking, Flatpak apps, rootless Ubuntu containers, the read-only OS, and persistence across reboot. That result applies to that tested artifact. Cross-version bootc upgrade and rollback qualification remains outstanding, and VM testing does not establish physical-hardware compatibility.
+
+### Installer smoke test (CI)
+
+Every ISO build boots its own output in QEMU before that ISO is signed or uploaded. `build/iso-smoke.sh` starts the ISO's kernel, initrd and Casper squashfs under OVMF and supplies the kernel command line itself, so the GRUB menu is not exercised; the live system then runs `build/iso-smoke-guest.sh`, which drives the shipped `rowyn-installer-exec` with the same `bootc_install` operation the installer's Image phase uses, against a scratch virtio disk. The run passes only when that helper exits 0, meaning bootc imported and installed the payload under the live `/etc/containers/policy.json`. That policy trusts only `keys/update.pub`, so an installation source `promote` did not sign with that key fails the ISO workflow before signing and the R2 upload instead of failing at a user's install. The harness records the kernel command line, the serial console and a verdict report as the `rowyn-iso-smoke-*` artifact.
+
+Limits: the guest runs under TCG emulation because GitHub-hosted runners have no `/dev/kvm`; the run does not draw the GUI or drive the installer shell; it does not boot the installed system from the target disk. Physical hardware, firmware variations and real storage remain manual qualification, and a green smoke run is not an install guarantee.
 
 ### Storage and signature safeguards
 

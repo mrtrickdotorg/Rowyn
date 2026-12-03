@@ -32,6 +32,8 @@ on:
       - build/ubuntu-*
       - build/configure-live.sh
       - build/assemble-iso.sh
+      - build/iso-smoke.sh
+      - build/iso-smoke-guest.sh
       - build/rootful-podman.sh
       - build/iso-source.py
       - build/validate.sh
@@ -211,7 +213,10 @@ jobs:
     # skipped has no new image to wrap (see the validate job's gate).
     if: github.event_name != 'push' && (github.event_name != 'workflow_run' || needs.validate.outputs.image_build == 'success')
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    # The ISO build plus the QEMU install smoke test; the guest install runs
+    # under TCG (GitHub-hosted runners have no /dev/kvm), which is slow by
+    # nature rather than by a regression.
+    timeout-minutes: 300
     permissions:
       contents: read
       actions: read
@@ -348,6 +353,30 @@ jobs:
           TMPDIR: /mnt/rowyn-iso-scratch
         run: |
           ./build/custom-installer-iso.sh
+
+      - name: Boot the installer ISO in QEMU and import the payload
+        shell: bash --noprofile --norc -euo pipefail {0}
+        env:
+          ROWYN_SMOKE_EVIDENCE: output/iso-smoke
+        run: |
+          # The ISO installs the exact digest in /etc/rowyn-installer.env and
+          # bootc enforces that live system's containers signature policy,
+          # which trusts only keys/update.pub. A source the update key does not
+          # sign must fail here, before the ISO is signed or published, and
+          # not at a user's install (3025126).
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf e2fsprogs xorriso
+          ./build/iso-smoke.sh
+
+      - name: Upload ISO smoke evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rowyn-iso-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/iso-smoke/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: ISO summary, checksums, and signature
         id: sign
