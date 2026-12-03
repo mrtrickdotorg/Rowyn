@@ -337,6 +337,92 @@ moves, the pair is new, so there is no earlier digest to compare.
 That case is the layer map's to bound, and the fingerprint at
 least makes it visible which of the two happened.
 
+## The installation source carries the update key
+
+A release has two digests and they are not interchangeable: the
+digest the **build job published**, which the installer ISO
+installs, and the digest of the **promoted derivative**, which
+`:stable` and `:testing` serve to updates. Three things meet in
+the gap between them and only agree by construction.
+
+- The ISO records the build digest in
+  `/etc/rowyn-installer.env` (`ROWYN_SOURCE_IMAGE`) and installs
+  exactly that digest; its update target is the fixed
+  `ghcr.io/mrtrickdotorg/rowyn:stable`.
+- That live ISO ships the image's own
+  `/etc/containers/policy.json`, which for
+  `ghcr.io/mrtrickdotorg/rowyn` requires `sigstoreSigned` with
+  `keyPath` `/usr/share/rowyn/update.pub` — the update key, with
+  no fallback. `bootc install` runs with
+  `--enforce-container-sigpolicy`, so the import authenticates the
+  image it is installing against that policy, not against
+  whatever signature happens to exist.
+- The keyless `sign` job signs the build digest with the workflow
+  identity and must not hold the update key
+  (`test_keyless_signing_remains_identity_bound_and_uses_oidc`).
+  The update key lives only in `promote`, which therefore signs
+  **both** digests: the installation source, "Sign exact
+  install-source image with update-channel key", and the promoted
+  derivative it publishes. Each signature is verified with
+  `keys/update.pub` in the same job, so a wrong key or a failed
+  push fails the release rather than an install.
+
+Signing only the derivative is not enough, and installing the
+derivative instead is not a fix. A signature binds a digest, not a
+tag or a repository path: promoting the source, adding a tag or
+moving the repository leaves the source's signature set exactly as
+it was. The promoted derivative exists to carry a rootfs marker
+that makes `bootc switch` safe (see "Promotion collision guard" in
+[building.md](building.md)); it is not the artifact the ISO was
+built from, and the keyless signer cannot cover it in the update
+key's place.
+
+### What fails when the signature is missing
+
+Nothing fails when the image is built, signed or promoted. The
+failure lands mid-install, in the installer's Image phase, after
+the target disk has already been partitioned and formatted
+(`mkfs.btrfs`, `mkfs.fat`): bootc fetches the installation source
+and containers/image rejects every signature it finds on that
+manifest.
+
+```text
+Authenticating composefs image: Preparing import: Fetching manifest;
+failed to invoke method OpenImage: None of the signatures were accepted,
+reasons: cryptographic signature verification failed:
+invalid signature when validating ASN.1 encoded signature
+```
+
+The user's disk is already wiped at that point, the ISO cannot
+recover it, and the keyless signature that is present is not the
+kind the policy asks for, so there is nothing to retry or override.
+This is the 3025126 regression: the migration work moved the
+update-key signature onto the promoted destination alone, and
+installs failed for every ISO built from a build digest that only
+carried the keyless signature.
+
+### Keeping the three in step
+
+Three guards now fail before a user can see this, and an edit that
+touches one of them without the others reintroduces the gap:
+
+- `build/configure-live.sh` verifies the installation source with
+  `/rowyn/update.pub` while the ISO is being built, so an unsigned
+  source stops ISO assembly.
+- `build/iso-smoke.sh` boots the built ISO in QEMU and runs the
+  same `bootc_install` operation against a scratch disk before the
+  ISO is signed or published, so the check is the real import and
+  not only a signature lookup.
+- `test_install_source_carries_the_update_channel_signature` pins
+  the promote step (source digest, update key, verification, and
+  its place before the destination signing) and
+  `test_custom_installer` pins the build-time verification.
+
+If the installation source, the policy's `keyPath`, the digest the
+promote step signs, or the ISO's own verification ever move alone,
+the next install fails at the Image phase; changing two of them
+together is a deliberate change, not a cleanup.
+
 ## Rebuild cadence
 
 The Ubuntu digest-pin workflow still runs daily, and on days
