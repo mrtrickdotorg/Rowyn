@@ -68,9 +68,13 @@ done
 [ "$ready" -eq 1 ] || fail registry_unreachable
 
 # BootcInstallInput, exactly as the daemon builds it for a whole-disk,
-# plaintext, composefs install. wipe=true is safe here and only here: the disk
-# is the disposable virtio image the harness created for this run.
-operation=$(printf '{"kind":"bootc_install","request":{"subcommand":"to-disk","source_imgref":"docker://%s","target_imgref":"%s","target":"%s","wipe":true,"encryption":"none","skip_fetch_check":false,"skip_finalize":false,"root_subvolume":false,"tpm_recovery_ack":false}}' \
+# plaintext, composefs install. The fields are flat because
+# `--operation bootc-install` feeds stdin straight to
+# `serde_json::from_slice::<installer_bootc::BootcInstallInput>`: an envelope
+# around them hides `subcommand` and the helper refuses the request before the
+# registry is touched. wipe=true is safe here and only here: the disk is the
+# disposable virtio image the harness created for this run.
+operation=$(printf '{"subcommand":"to-disk","source_imgref":"docker://%s","target_imgref":"%s","target":"%s","wipe":true,"encryption":"none","skip_fetch_check":false,"skip_finalize":false,"root_subvolume":false,"tpm_recovery_ack":false}' \
     "$ROWYN_SOURCE_IMAGE" "$ROWYN_TARGET_IMAGE" "$target")
 printf '%s' "$operation" | "$helper" --operation bootc-install
 status=$?

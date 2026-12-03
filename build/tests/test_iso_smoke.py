@@ -8,8 +8,10 @@ tests drive the harness with stub tools: they cover the boot parameters, the
 verdict logic, the failure diagnosis and the workflow gate, and leave the one
 thing they cannot fake — an actual bootc import — to CI.
 """
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -182,12 +184,35 @@ class GuestScriptTests(unittest.TestCase):
         # --karg=..., --bootloader=systemd) lives in the helper; duplicating it
         # here would let the smoke test drift from the installer it gates.
         self.assertIn('"$helper" --operation bootc-install', self.text)
-        self.assertIn('"kind":"bootc_install"', self.text)
-        self.assertIn('"subcommand":"to-disk"', self.text)
-        self.assertIn('"wipe":true', self.text)
         self.assertNotIn("bootc install", self.text)
         self.assertNotIn("--enforce-container-sigpolicy", self.text)
         self.assertNotIn("--composefs-backend", self.text)
+
+    def test_payload_is_the_flat_bootc_install_input_the_helper_deserializes(self):
+        # `--operation bootc-install` feeds stdin straight to
+        # serde_json::from_slice::<installer_bootc::BootcInstallInput>, so the
+        # fields are flat. An envelope around them hides `subcommand` and the
+        # helper refuses the request before any registry or signature work,
+        # which is how ISO run 47174369835 installed nothing at all.
+        template = re.search(r"operation=\$\(printf '(\{.*?\})'", self.text)
+        self.assertIsNotNone(template, "guest no longer renders a printf JSON payload")
+        payload = template.group(1) % ("docker://source", "target:stable", "/dev/vda")
+        self.assertEqual(json.loads(payload)["subcommand"], "to-disk")
+        self.assertEqual(
+            set(json.loads(payload)),
+            {
+                "subcommand",
+                "source_imgref",
+                "target_imgref",
+                "target",
+                "wipe",
+                "encryption",
+                "skip_fetch_check",
+                "skip_finalize",
+                "root_subvolume",
+                "tpm_recovery_ack",
+            },
+        )
 
     def test_installs_the_iso_own_source_without_a_hard_coded_digest(self):
         self.assertIn("env_file=/etc/rowyn-installer.env", self.text)
