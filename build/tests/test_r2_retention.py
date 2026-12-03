@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -190,12 +193,66 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(self.steps[upload]["uses"], "./.github/actions/upload-r2")
         self.assertNotIn("Upload ISO to Cloudflare R2", [s.get("name") for s in self.workflow["jobs"]["validate"]["steps"]])
 
-    def test_missing_secrets_skip_path(self):
-        self.assertIn("::notice::R2 upload skipped", self.text)
-        self.assertIn("configured=false", self.text)
-        upload = self.steps[self.names.index("Upload ISO to Cloudflare R2")]
-        self.assertIn("configured == 'true'", upload["if"])
-        self.assertNotIn("secrets.", upload["if"])
+    def test_r2_check_reports_state_before_the_build(self):
+        validate = self.workflow["jobs"]["validate"]
+        self.assertEqual(validate["outputs"]["r2_state"],
+                         "${{ steps.r2cfg.outputs.state }}")
+        step = next(s for s in validate["steps"] if s.get("id") == "r2cfg")
+        self.assertEqual(step["name"], "Check R2 configuration")
+        self.assertEqual(set(step["env"]),
+                         {"R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
+                          "R2_ACCOUNT_ID", "R2_ENDPOINT_URL"})
+        for expected in ("state=none", "state=partial", "state=ready",
+                         "::notice::R2 upload skipped",
+                         "::error::Incomplete R2 configuration", "exit 1"):
+            self.assertIn(expected, step["run"])
+        # The ISO job no longer decides for itself; it reads the validate job,
+        # so a partial setup fails in seconds instead of after the ISO build.
+        self.assertNotIn("Check R2 configuration", self.names)
+        for name in ("Sign R2 copies of the ISO checksum",
+                     "Upload ISO to Cloudflare R2", "R2 download links"):
+            gated = self.steps[self.names.index(name)]
+            self.assertEqual(gated["if"], "needs.validate.outputs.r2_state == 'ready'")
+            self.assertNotIn("secrets.", gated["if"])
+
+    def run_r2_check(self, **values):
+        step = next(s for s in self.workflow["jobs"]["validate"]["steps"]
+                    if s.get("id") == "r2cfg")
+        with tempfile.TemporaryDirectory() as scratch:
+            output = Path(scratch) / "github_output"
+            output.write_text("")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("R2_")}
+            env.update(values, GITHUB_OUTPUT=str(output))
+            proc = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", step["run"]],
+                env=env, capture_output=True, text=True)
+            return proc, output.read_text().splitlines()
+
+    def test_no_r2_secrets_skips_with_a_notice(self):
+        proc, out = self.run_r2_check()
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertEqual(out, ["state=none"])
+        self.assertIn("::notice::R2 upload skipped", proc.stdout)
+
+    def test_partial_r2_secrets_fail_and_name_the_empty_one(self):
+        proc, out = self.run_r2_check(
+            R2_ACCESS_KEY_ID="AKIAEXAMPLE", R2_SECRET_ACCESS_KEY="s3cr3t-value")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(out, ["state=partial"])
+        self.assertIn("::error::Incomplete R2 configuration", proc.stdout)
+        self.assertIn("R2_ACCOUNT_ID", proc.stdout)
+        self.assertNotIn("AKIAEXAMPLE", proc.stdout + proc.stderr)
+        self.assertNotIn("s3cr3t-value", proc.stdout + proc.stderr)
+
+    def test_full_r2_secrets_report_ready(self):
+        for account in ({"R2_ACCOUNT_ID": "acct-123"},
+                        {"R2_ENDPOINT_URL": "https://acct.r2.cloudflarestorage.com"}):
+            with self.subTest(account=account):
+                proc, out = self.run_r2_check(
+                    R2_ACCESS_KEY_ID="AKIAEXAMPLE", R2_SECRET_ACCESS_KEY="s3cr3t-value",
+                    **account)
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                self.assertEqual(out, ["state=ready"])
 
     def test_artifact_upload_independent_of_r2(self):
         art = next(s for s in self.steps if s.get("name") == "Upload custom installer ISO")
