@@ -77,7 +77,8 @@ class SmokeHarnessTests(unittest.TestCase):
     def tearDown(self):
         self.scratch.cleanup()
 
-    def run_harness(self, serial="", timeout="60", sleep="", exit_code="0", boot_timeout="1800"):
+    def run_harness(self, serial="", timeout="60", sleep="", exit_code="0", boot_timeout="1800",
+                    boot_only="0"):
         env = dict(
             os.environ,
             ROWYN_SMOKE_QEMU=str(self.tools / "qemu-system-x86_64"),
@@ -87,6 +88,7 @@ class SmokeHarnessTests(unittest.TestCase):
             ROWYN_SMOKE_EVIDENCE=str(self.evidence),
             ROWYN_SMOKE_TIMEOUT=timeout,
             ROWYN_SMOKE_BOOT_TIMEOUT=boot_timeout,
+            ROWYN_SMOKE_BOOT_ONLY=boot_only,
             ROWYN_SMOKE_POLL="1",
             OVMF_CODE=str(self.root / "OVMF_CODE_4M.fd"),
             OVMF_VARS=str(self.root / "OVMF_VARS_4M.fd"),
@@ -123,6 +125,27 @@ class SmokeHarnessTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("timed out after 2s", result.stderr)
         self.assertIn("verdict=timeout", (self.evidence / "iso-smoke-report.txt").read_text())
+
+    def test_boot_only_mode_proves_the_live_system_without_installing(self):
+        result = self.run_harness(
+            boot_only="1",
+            serial="ROWYN-SMOKE guest: source=ghcr.io/mrtrickdotorg/rowyn@sha256:"
+                   + "b" * 64 + " target=ghcr.io/mrtrickdotorg/rowyn:stable disk=/dev/vda\n"
+                   "ROWYN-SMOKE-RESULT boot-ok source=ghcr.io/mrtrickdotorg/rowyn@sha256:"
+                   + "b" * 64 + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("booted and reached the smoke script", result.stdout)
+        self.assertIn(
+            'systemd.run="/bin/bash /mnt/iso-smoke-guest.sh /dev/vda boot-only"',
+            (self.evidence / "cmdline").read_text())
+        self.assertIn("verdict=boot-ok",
+                      (self.evidence / "iso-smoke-report.txt").read_text())
+
+    def test_boot_only_mode_still_fails_when_the_guest_never_runs(self):
+        result = self.run_harness(boot_only="1", serial="BdsDxe: nothing to boot\n",
+                                  timeout="600", sleep="60", boot_timeout="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("never reached the smoke script", result.stderr)
 
     def test_a_vm_that_never_reaches_the_guest_fails_fast(self):
         result = self.run_harness(serial="BdsDxe: no bootable option or device was found.\n",
@@ -197,6 +220,12 @@ class GuestScriptTests(unittest.TestCase):
         self.assertIn("/usr/share/rowyn/update.pub", self.text)
         self.assertIn("policy_does_not_require_the_update_key", self.text)
         self.assertIn("not_a_block_device_", self.text)
+
+    def test_boot_only_exits_before_the_install_operation(self):
+        self.assertIn('if [ "${2:-}" = boot-only ]', self.text)
+        self.assertIn("ROWYN-SMOKE-RESULT boot-ok", self.text)
+        self.assertLess(self.text.index("ROWYN-SMOKE-RESULT boot-ok"),
+                        self.text.index("--operation bootc-install"))
 
     def test_every_path_ends_with_one_machine_readable_result(self):
         self.assertIn("ROWYN-SMOKE-RESULT ok", self.text)

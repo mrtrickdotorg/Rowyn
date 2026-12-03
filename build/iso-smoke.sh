@@ -35,6 +35,10 @@ CPUS="${ROWYN_SMOKE_CPUS:-4}"
 DISK_GIB="${ROWYN_SMOKE_DISK_GIB:-32}"
 KEEP="${ROWYN_SMOKE_KEEP:-0}"
 EVIDENCE="${ROWYN_SMOKE_EVIDENCE:-}"
+# 1 = stop once the live system has reached the guest script. It checks the
+# firmware boot, the ISO's kernel/initrd/squashfs and the systemd.run= path in
+# minutes instead of bypassing them, without starting an install.
+BOOT_ONLY="${ROWYN_SMOKE_BOOT_ONLY:-0}"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS="${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 
@@ -139,7 +143,11 @@ append+=" console=ttyS0,115200n8 systemd.journald.forward_to_console=1"
 append+=" systemd.unit=multi-user.target"
 append+=" random.trust_cpu=on"
 append+=" systemd.run=\"/bin/mount -o ro LABEL=ROWYN_SMOKE /mnt\""
-append+=" systemd.run=\"/bin/bash /mnt/iso-smoke-guest.sh /dev/vda\""
+guest_command="/bin/bash /mnt/iso-smoke-guest.sh /dev/vda"
+if [ "$BOOT_ONLY" = 1 ]; then
+    guest_command+=" boot-only"
+fi
+append+=" systemd.run=\"${guest_command}\""
 # An explicit systemd.unit= skips the desktop but also leaves the generated
 # run unit out of the default target's wants, so ask for it by name.
 append+=" systemd.wants=kernel-command-line.service"
@@ -164,6 +172,10 @@ serial="$work/serial.log"
 verdict="timeout"
 started=$SECONDS
 while :; do
+    if grep -aq 'ROWYN-SMOKE-RESULT boot-ok' "$serial" 2>/dev/null; then
+        verdict="boot-ok"
+        break
+    fi
     if grep -aq 'ROWYN-SMOKE-RESULT ok' "$serial" 2>/dev/null; then
         verdict="ok"
         break
@@ -195,6 +207,13 @@ if [ ! -f "$serial" ]; then
     echo "[iso-smoke] no serial log was produced; QEMU did not start" >&2
     report "vm-exited"
     exit 1
+fi
+
+if [ "$verdict" = boot-ok ]; then
+    echo "[iso-smoke] the live system booted and reached the smoke script (no install was run):"
+    grep -a 'ROWYN-SMOKE' "$serial" | tail -n 5
+    report "boot-ok" >/dev/null
+    exit 0
 fi
 
 if [ "$verdict" = ok ]; then

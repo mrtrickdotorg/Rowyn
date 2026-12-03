@@ -55,6 +55,15 @@ grep -q 'update\.pub' "$policy" || fail policy_does_not_require_the_update_key
 printf 'ROWYN-SMOKE guest: source=%s target=%s disk=%s\n' \
     "$ROWYN_SOURCE_IMAGE" "$ROWYN_TARGET_IMAGE" "$target"
 
+# The harness can ask for the boot half only: this proves the live system
+# started under the firmware, the ISO's environment, policy and helper are
+# present, and systemd.run= reached this script, without spending the install
+# budget. It never touches the target disk.
+if [ "${2:-}" = boot-only ]; then
+    printf 'ROWYN-SMOKE-RESULT boot-ok source=%s\n' "$ROWYN_SOURCE_IMAGE"
+    exit 0
+fi
+
 # The live boot starts this unit in parallel with NetworkManager, so wait for
 # the registry instead of racing it, and fail loudly rather than hanging.
 ready=0
