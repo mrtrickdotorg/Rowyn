@@ -12,7 +12,9 @@
 # and casper squashfs; the harness supplies the kernel command line, so GRUB's
 # menu is not exercised), then runs the shipped rowyn-installer-exec with the
 # bootc_install operation against a scratch virtio disk. Pass means the helper
-# exited 0, i.e. bootc imported and installed the payload.
+# exited 0, i.e. bootc imported and installed the payload. With
+# ROWYN_SMOKE_BOOT_ONLY=1 the run stops at the guest script's first line, which
+# proves the firmware boot and the systemd.run= path in minutes.
 #
 # Conventions (OVMF paths, TCG when there is no /dev/kvm, serial log) follow
 # build/run-vm.sh, which boots an already-built disk rather than an ISO.
@@ -35,68 +37,59 @@ CPUS="${ROWYN_SMOKE_CPUS:-4}"
 DISK_GIB="${ROWYN_SMOKE_DISK_GIB:-32}"
 KEEP="${ROWYN_SMOKE_KEEP:-0}"
 EVIDENCE="${ROWYN_SMOKE_EVIDENCE:-}"
-# 1 = stop once the live system has reached the guest script. It checks the
-# firmware boot, the ISO's kernel/initrd/squashfs and the systemd.run= path in
-# minutes instead of bypassing them, without starting an install.
 BOOT_ONLY="${ROWYN_SMOKE_BOOT_ONLY:-0}"
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS="${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 
-usage() {
-    echo "usage: $0 [ISO]   (default: the single output/rowyn-custom-installer-*.iso)" >&2
-    exit 2
-}
-
-iso="${1:-${ROWYN_SMOKE_ISO:-}}"
+iso="${1:-}"
 if [ -z "$iso" ]; then
     mapfile -t found < <(find output -maxdepth 1 -type f -name 'rowyn-custom-installer-*.iso' -print 2>/dev/null | sort)
-    (( ${#found[@]} == 1 )) || usage
+    (( ${#found[@]} == 1 )) || {
+        echo "usage: $0 [ISO]   (default: the single output/rowyn-custom-installer-*.iso)" >&2
+        exit 2
+    }
     iso="${found[0]}"
 fi
 [ -f "$iso" ] || { echo "no such ISO: $iso" >&2; exit 2; }
 [ -r "$OVMF_CODE" ] || { echo "OVMF firmware missing: $OVMF_CODE (apt install ovmf)" >&2; exit 2; }
 [ -r "$OVMF_VARS" ] || { echo "OVMF vars missing: $OVMF_VARS (apt install ovmf)" >&2; exit 2; }
-command -v "$QEMU" >/dev/null || { echo "qemu missing: $QEMU" >&2; exit 2; }
-command -v "$XORRISO" >/dev/null || { echo "xorriso missing: $XORRISO" >&2; exit 2; }
-command -v "$MKFS" >/dev/null || { echo "mkfs.ext4 missing: $MKFS" >&2; exit 2; }
+for tool in "$QEMU" "$XORRISO" "$MKFS"; do
+    command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 2; }
+done
 
 work="${ROWYN_SMOKE_WORKDIR:-$(mktemp -d "${TMPDIR:-/tmp}/rowyn-iso-smoke.XXXXXX")}"
 mkdir -p "$work"
+serial="$work/serial.log"
 qemu_pid=""
 
+# One durable answer for whoever reads the artifact; the console says the same
+# thing as it happens.
 report() {
-    local verdict="$1" digest=""
-    local sidecar="${iso%.iso}.json"
-    if [ -f "$sidecar" ]; then
-        digest="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("source_digest", ""))' "$sidecar" 2>/dev/null || true)"
-    fi
     {
-        echo "verdict=${verdict}"
-        echo "iso=${iso}"
-        echo "source_digest=${digest}"
+        echo "verdict=$1"
+        echo "iso=$iso"
         sha256sum "$iso" 2>/dev/null || true
-    } | tee "$work/iso-smoke-report.txt"
+    } > "$work/iso-smoke-report.txt"
 }
 
-copy_evidence() {
-    [ -n "$EVIDENCE" ] || return 0
-    mkdir -p "$EVIDENCE"
-    cp -f "$work/iso-smoke-report.txt" "$EVIDENCE/" 2>/dev/null || true
-    cp -f "$work/serial.log" "$EVIDENCE/" 2>/dev/null || true
-    cp -f "$work/cmdline" "$EVIDENCE/" 2>/dev/null || true
+stop_qemu() {
+    [ -n "$qemu_pid" ] || return 0
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+    qemu_pid=""
 }
 
 cleanup() {
     local status=$?
-    if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
-        kill "$qemu_pid" 2>/dev/null || true
-        wait "$qemu_pid" 2>/dev/null || true
+    stop_qemu
+    if [ -n "$EVIDENCE" ]; then
+        mkdir -p "$EVIDENCE"
+        cp -f "$work"/{iso-smoke-report.txt,serial.log,cmdline} "$EVIDENCE"/ 2>/dev/null || true
     fi
-    copy_evidence
-    if [ "$KEEP" != 1 ]; then
-        rm -rf "$work"
-    else
+    if [ "$KEEP" = 1 ]; then
         echo "[iso-smoke] kept work directory: $work" >&2
+    else
+        rm -rf "$work"
     fi
     return "$status"
 }
@@ -110,22 +103,17 @@ echo "[iso-smoke] work: $work"
 "$XORRISO" -osirrox on -overwrite on -indev "$iso" \
     -extract /casper/vmlinuz "$work/vmlinuz" \
     -extract /casper/initrd "$work/initrd" >/dev/null
-chmod u+w "$work/vmlinuz" "$work/initrd"
 test -s "$work/vmlinuz" && test -s "$work/initrd"
 
-# Target disk: a file created here, never a host device. Refuse anything else
-# so a mis-set variable cannot wipe the runner.
-target_disk="$work/disk.img"
-truncate -s "${DISK_GIB}G" "$target_disk"
-[ -f "$target_disk" ] || { echo "target disk is not a regular file" >&2; exit 2; }
+# Target disk: a file created here, never a host device.
+truncate -s "${DISK_GIB}G" "$work/disk.img"
 
 # Script delivery: a tiny read-only ext4 image the guest mounts by label. No
 # file is added to the ISO, and nothing is typed into a shell in the guest.
-smoke_fs="$work/smoke-fs"
-mkdir -p "$smoke_fs"
-install -m 0755 build/iso-smoke-guest.sh "$smoke_fs/iso-smoke-guest.sh"
+mkdir -p "$work/smoke-fs"
+install -m 0755 build/iso-smoke-guest.sh "$work/smoke-fs/iso-smoke-guest.sh"
 truncate -s 16M "$work/smoke.img"
-"$MKFS" -q -F -L ROWYN_SMOKE -d "$smoke_fs" "$work/smoke.img"
+"$MKFS" -q -F -L ROWYN_SMOKE -d "$work/smoke-fs" "$work/smoke.img"
 
 cp "$OVMF_VARS" "$work/ovmf-vars.fd"
 
@@ -137,51 +125,47 @@ fi
 # boot=casper + live-media-path are the ISO's own GRUB entry; the rest makes
 # the run unattended: multi-user.target skips the desktop, the two systemd.run
 # commands mount the smoke media and start the guest script in order, and the
-# default exit actions shut the VM down when it finishes.
+# run unit's exit actions shut the VM down when it finishes. systemd.wants= is
+# needed because an explicit systemd.unit= leaves that generated unit out of
+# the default target's wants.
 append="boot=casper live-media-path=/casper username=liveuser hostname=rowyn-live"
 append+=" console=ttyS0,115200n8 systemd.journald.forward_to_console=1"
-append+=" systemd.unit=multi-user.target"
-append+=" random.trust_cpu=on"
+append+=" systemd.unit=multi-user.target random.trust_cpu=on"
 append+=" systemd.run=\"/bin/mount -o ro LABEL=ROWYN_SMOKE /mnt\""
-guest_command="/bin/bash /mnt/iso-smoke-guest.sh /dev/vda"
-if [ "$BOOT_ONLY" = 1 ]; then
-    guest_command+=" boot-only"
-fi
-append+=" systemd.run=\"${guest_command}\""
-# An explicit systemd.unit= skips the desktop but also leaves the generated
-# run unit out of the default target's wants, so ask for it by name.
+append+=" systemd.run=\"/bin/bash /mnt/iso-smoke-guest.sh /dev/vda\""
 append+=" systemd.wants=kernel-command-line.service"
 append+=" systemd.run_success_action=poweroff systemd.run_failure_action=poweroff"
 printf '%s\n' "$append" > "$work/cmdline"
 
-echo "[iso-smoke] starting QEMU (accel=${accel%%[,}], ${CPUS} cpus, ${RAM_MB} MiB)"
+echo "[iso-smoke] starting QEMU (accel=${accel%%,*}, ${CPUS} cpus, ${RAM_MB} MiB)"
 "$QEMU" \
     -machine q35 -accel "$accel" \
     -cpu max -smp "$CPUS" -m "$RAM_MB" \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,unit=1,file="$work/ovmf-vars.fd" \
     -kernel "$work/vmlinuz" -initrd "$work/initrd" -append "$append" \
-    -drive file="$target_disk",format=raw,if=virtio \
+    -drive file="$work/disk.img",format=raw,if=virtio \
     -drive file="$work/smoke.img",format=raw,if=virtio,readonly=on \
     -drive file="$iso",media=cdrom,readonly=on \
     -netdev user,id=net0 -device virtio-net-pci,netdev=net0 \
-    -display none -serial "file:$work/serial.log" -monitor none -no-reboot &
+    -display none -serial "file:$serial" -monitor none -no-reboot &
 qemu_pid=$!
 
-serial="$work/serial.log"
 verdict="timeout"
 started=$SECONDS
 while :; do
-    if grep -aq 'ROWYN-SMOKE-RESULT boot-ok' "$serial" 2>/dev/null; then
-        verdict="boot-ok"
-        break
-    fi
     if grep -aq 'ROWYN-SMOKE-RESULT ok' "$serial" 2>/dev/null; then
         verdict="ok"
         break
     fi
     if grep -aq 'ROWYN-SMOKE-RESULT failed' "$serial" 2>/dev/null; then
         verdict="failed"
+        break
+    fi
+    # The guest keeps going into the install after this line; the disposable
+    # VM is simply stopped here.
+    if [ "$BOOT_ONLY" = 1 ] && grep -aq 'ROWYN-SMOKE guest:' "$serial" 2>/dev/null; then
+        verdict="boot-ok"
         break
     fi
     if ! kill -0 "$qemu_pid" 2>/dev/null; then
@@ -199,35 +183,27 @@ while :; do
     sleep "$POLL"
 done
 
-kill "$qemu_pid" 2>/dev/null || true
-wait "$qemu_pid" 2>/dev/null || true
-qemu_pid=""
+stop_qemu
+report "$verdict"
 
-if [ ! -f "$serial" ]; then
-    echo "[iso-smoke] no serial log was produced; QEMU did not start" >&2
-    report "vm-exited"
-    exit 1
-fi
-
-if [ "$verdict" = boot-ok ]; then
-    echo "[iso-smoke] the live system booted and reached the smoke script (no install was run):"
-    grep -a 'ROWYN-SMOKE' "$serial" | tail -n 5
-    report "boot-ok" >/dev/null
-    exit 0
-fi
-
-if [ "$verdict" = ok ]; then
-    echo "[iso-smoke] the installer imported and installed the payload:"
+if [ "$verdict" = ok ] || [ "$verdict" = boot-ok ]; then
+    if [ "$verdict" = ok ]; then
+        echo "[iso-smoke] the installer imported and installed the payload:"
+    else
+        echo "[iso-smoke] the live system booted and reached the smoke script (no install was run):"
+    fi
     grep -a 'ROWYN-SMOKE' "$serial" | tail -n 3
-    report "ok" >/dev/null
     exit 0
 fi
 
 echo "[iso-smoke] the install did not complete (${verdict}); last serial output:" >&2
-tail -n 200 "$serial" >&2
-report "$verdict" >/dev/null
+if [ -f "$serial" ]; then
+    tail -n 200 "$serial" >&2
+else
+    echo "[iso-smoke] no serial log was produced; QEMU did not start" >&2
+fi
 
-if grep -aqE 'None of the signatures were accepted|signature verification failed|invalid signature when validating ASN\.1' "$serial"; then
+if grep -aqE 'None of the signatures were accepted|signature verification failed|invalid signature when validating ASN\.1' "$serial" 2>/dev/null; then
     echo "::error::The ISO's installation source fails the live signature policy (see the serial output above): bootc enforces /etc/containers/policy.json, which trusts keys/update.pub, and the digest this ISO installs is not signed with that key. Check the promote job's install-source signing step and configure-live.sh's build-time check." >&2
 fi
 

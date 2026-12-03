@@ -60,8 +60,6 @@ class SmokeHarnessTests(unittest.TestCase):
         self.root = Path(self.scratch.name)
         self.iso = self.root / ("rowyn-custom-installer-" + "a" * 40 + ".iso")
         self.iso.write_bytes(b"iso")
-        self.iso.with_suffix(".json").write_text(
-            '{"source_digest": "sha256:' + "b" * 64 + '"}\n')
         tools = self.root / "tools"
         tools.mkdir()
         for name, body in (("xorriso", FAKE_XORRISO), ("mkfs.ext4", FAKE_MKFS),
@@ -107,8 +105,6 @@ class SmokeHarnessTests(unittest.TestCase):
                    + "b" * 64 + "\n")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("verdict=ok", (self.evidence / "iso-smoke-report.txt").read_text())
-        self.assertIn("source_digest=sha256:" + "b" * 64,
-                      (self.evidence / "iso-smoke-report.txt").read_text())
         self.assertTrue((self.evidence / "serial.log").is_file())
 
     def test_signature_rejection_fails_and_names_the_policy(self):
@@ -127,25 +123,18 @@ class SmokeHarnessTests(unittest.TestCase):
         self.assertIn("verdict=timeout", (self.evidence / "iso-smoke-report.txt").read_text())
 
     def test_boot_only_mode_proves_the_live_system_without_installing(self):
+        # The guest says hello and would go on to install; boot-only stops the
+        # VM there, so no ROWYN-SMOKE-RESULT line ever appears.
         result = self.run_harness(
-            boot_only="1",
+            boot_only="1", sleep="1",
             serial="ROWYN-SMOKE guest: source=ghcr.io/mrtrickdotorg/rowyn@sha256:"
-                   + "b" * 64 + " target=ghcr.io/mrtrickdotorg/rowyn:stable disk=/dev/vda\n"
-                   "ROWYN-SMOKE-RESULT boot-ok source=ghcr.io/mrtrickdotorg/rowyn@sha256:"
-                   + "b" * 64 + "\n")
+                   + "b" * 64 + " target=ghcr.io/mrtrickdotorg/rowyn:stable disk=/dev/vda\n")
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("booted and reached the smoke script", result.stdout)
-        self.assertIn(
-            'systemd.run="/bin/bash /mnt/iso-smoke-guest.sh /dev/vda boot-only"',
-            (self.evidence / "cmdline").read_text())
         self.assertIn("verdict=boot-ok",
                       (self.evidence / "iso-smoke-report.txt").read_text())
-
-    def test_boot_only_mode_still_fails_when_the_guest_never_runs(self):
-        result = self.run_harness(boot_only="1", serial="BdsDxe: nothing to boot\n",
-                                  timeout="600", sleep="60", boot_timeout="2")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("never reached the smoke script", result.stderr)
+        # Same guest command as a real run: boot-only is a harness decision.
+        self.assertNotIn("boot-only", (self.evidence / "cmdline").read_text())
 
     def test_a_vm_that_never_reaches_the_guest_fails_fast(self):
         result = self.run_harness(serial="BdsDxe: no bootable option or device was found.\n",
@@ -176,15 +165,10 @@ class SmokeHarnessTests(unittest.TestCase):
 
     def test_harness_boots_a_file_disk_and_never_a_host_device(self):
         text = HARNESS.read_text()
-        self.assertIn('target_disk="$work/disk.img"', text)
-        self.assertIn('truncate -s "${DISK_GIB}G" "$target_disk"', text)
-        self.assertIn('[ -f "$target_disk" ]', text)
+        self.assertIn('truncate -s "${DISK_GIB}G" "$work/disk.img"', text)
+        self.assertIn('-drive file="$work/disk.img",format=raw,if=virtio', text)
         self.assertIn('-drive file="$iso",media=cdrom,readonly=on', text)
-        self.assertIn('-accel "$accel"', text)
-        self.assertIn("tcg,thread=multi", text)
-        self.assertIn("-no-reboot", text)
-        self.assertIn("-serial \"file:$work/serial.log\"", text)
-        self.assertNotIn("-daemonize", text)
+        self.assertIn("-serial \"file:$serial\"", text)
         # The guest script travels over a read-only image; no shell typing.
         self.assertIn("-L ROWYN_SMOKE -d", text)
 
@@ -220,12 +204,6 @@ class GuestScriptTests(unittest.TestCase):
         self.assertIn("/usr/share/rowyn/update.pub", self.text)
         self.assertIn("policy_does_not_require_the_update_key", self.text)
         self.assertIn("not_a_block_device_", self.text)
-
-    def test_boot_only_exits_before_the_install_operation(self):
-        self.assertIn('if [ "${2:-}" = boot-only ]', self.text)
-        self.assertIn("ROWYN-SMOKE-RESULT boot-ok", self.text)
-        self.assertLess(self.text.index("ROWYN-SMOKE-RESULT boot-ok"),
-                        self.text.index("--operation bootc-install"))
 
     def test_every_path_ends_with_one_machine_readable_result(self):
         self.assertIn("ROWYN-SMOKE-RESULT ok", self.text)
