@@ -210,6 +210,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("cosign sign-blob --yes --bundle", self.text)
         self.assertIn("vars.R2_PUBLIC_URL", self.text)
 
+    def test_action_bucket_default_matches_workflow_fallback(self):
+        # The workflow passes `bucket:` explicitly, so the action default is
+        # never consulted on its own. A no-variable build therefore lands in
+        # whatever bucket the fallback names; if the two drift, editing one
+        # silently moves those uploads and the other still looks correct.
+        upload = self.steps[self.names.index("Upload ISO to Cloudflare R2")]
+        bucket = upload["with"]["bucket"]
+        match = re.match(
+            r"^\$\{\{\s*vars\.R2_BUCKET\s*\|\|\s*(['\"])(.+?)\1\s*\}\}$",
+            bucket)
+        self.assertIsNotNone(
+            match, f"bucket must keep a vars.R2_BUCKET || fallback, got {bucket!r}")
+        self.assertEqual(self.action["inputs"]["bucket"]["default"], match.group(2))
+
     def test_no_secret_echoed(self):
         for text in (self.text, self.action_text):
             self.assertIsNone(re.search(r'echo[^\n]*\$\{\{?\s*(secrets\.|[A-Z0-9_]*SECRET)', text))
