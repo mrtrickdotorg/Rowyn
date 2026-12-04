@@ -253,7 +253,8 @@ jobs:
         run: |
           # skopeo must exist before "Resolve exact signed image": that step
           # reads org.opencontainers.image.revision off the requested digest
-          # and refuses a digest that belongs to another commit.
+          # (refusing a manual mismatch and naming an automatic ISO for the
+          # payload commit).
           if ! command -v podman >/dev/null || ! command -v mkfs.btrfs >/dev/null || ! command -v skopeo >/dev/null || ! python3 -c 'import yaml' >/dev/null 2>&1; then
             sudo apt-get update -o Acquire::Retries=3
             sudo apt-get install -y --no-install-recommends podman btrfs-progs skopeo python3-yaml

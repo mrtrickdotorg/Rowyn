@@ -53,6 +53,23 @@ def registry_labels(digest):
     return labels or {}
 
 
+def payload_revision(digest, inspect=None):
+    """The commit a digest's content came from: its revision label, or refuse.
+
+    The label records the last commit that touched an image input, which can lag
+    the push tip when a combined push ends on an ISO- or test-only commit. An
+    ISO built from such a run is named for this revision, so the name says what
+    it installs; an unreadable or short label cannot name anything truthfully.
+    """
+    labels = (inspect or registry_labels)(digest)
+    require(isinstance(labels, dict), "invalid image labels")
+    revision = labels.get("org.opencontainers.image.revision")
+    require(isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{40}", revision),
+            "image " + digest + " carries no usable org.opencontainers.image.revision=" +
+            repr(revision) + ", so the ISO cannot be named for the commit it installs")
+    return revision
+
+
 def verify_revision(sha, digest, inspect=None):
     """The digest's revision label must name the commit the ISO is named for.
 
@@ -105,7 +122,16 @@ def resolve(event_name, event, repository, ref, fetch=api, download=None, inspec
         digest = metadata["digest"]
     require(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha), "invalid source SHA")
     require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "invalid image digest")
-    verify_revision(sha, digest, inspect)
+    if event_name == "workflow_dispatch":
+        # A manual release states the pair outright, so the digest must match
+        # it exactly; anything else is refused before anything is built.
+        verify_revision(sha, digest, inspect)
+    else:
+        # An automatic run cannot refuse the tip: a combined push whose tip
+        # only touches ISO or test files still publishes an image, labelled
+        # with the last payload commit. Name the ISO for that payload instead
+        # of the newer tip, so the artifact stays truthful.
+        sha = payload_revision(digest, inspect)
     return {"image_ref": IMAGE + ":" + sha, "image_digest": digest,
             "source_sha": sha, "source_image": IMAGE + "@" + digest}
 

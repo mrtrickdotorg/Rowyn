@@ -461,11 +461,15 @@ touches one of them without the others reintroduces the gap:
   only on the containers signature rejection. That is the half no
   unit test covers: bootc itself refusing an untrusted source.
 - `build/iso-source.py` reads the requested digest's own
-  `org.opencontainers.image.revision` label and fails the run unless
-  it equals `source_sha`, on automatic and manual runs alike, so an
-  ISO cannot be named, signed and published for one commit while
-  installing another (ISO 47254278906 was named 8b189196 and
-  installed 3025126). The ISO's smoke report records `revision=` and
+  `org.opencontainers.image.revision` label. A manual dispatch must
+  match it exactly: the ISO is named, signed and published for
+  `source_sha` but installs the digest, and ISO 47254278906 was
+  named 8b189196 and installed 3025126. Automatic runs name the ISO
+  for the label instead, which is the last payload commit — a
+  combined push whose tip only changes ISO or test files therefore
+  publishes an ISO named for the payload it installs rather than
+  failing, and a label that is not 40 hex fails closed on both
+  paths. The ISO's smoke report records `revision=` and
   `source_digest=` for the artifact reader.
 - `test_install_source_carries_the_update_channel_signature` pins
   the promote step (source digest, update key, verification, and

@@ -64,11 +64,33 @@ class SourceTests(unittest.TestCase):
                                      image_digest=DIGEST, source_image=source.IMAGE + "@" + DIGEST))
         self.assertEqual(self.calls, ["/actions/runs/42", "/actions/runs/42/artifacts?per_page=100"])
 
-    def test_an_upstream_digest_from_another_commit_is_refused(self):
-        # Same guard on the automatic path: a metadata artifact that names a
-        # digest built from a different commit must not become an ISO.
-        with self.assertRaises(ValueError):
-            self.resolve(labels={"org.opencontainers.image.revision": "c" * 40})
+    def test_an_automatic_iso_is_named_for_the_payload_not_the_tip(self):
+        # A combined push whose tip only touches ISO or test files still builds
+        # and publishes an image, and its label is the last payload commit. The
+        # ISO is named for that payload so it installs what its name says; only
+        # the manual dispatch path refuses the mismatch.
+        payload = "c" * 40
+        self.assertEqual(self.resolve(labels={"org.opencontainers.image.revision": payload}),
+                         dict(image_ref=source.IMAGE + ":" + payload, source_sha=payload,
+                              image_digest=DIGEST, source_image=source.IMAGE + "@" + DIGEST))
+
+    def test_an_automatic_run_still_binds_the_artifact_to_its_upstream_run(self):
+        # Naming follows the payload, but the metadata artifact must still be
+        # the one this exact run produced.
+        for key, value in (("source_sha", "d" * 40), ("image", source.IMAGE + ":" + "d" * 40)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.resolve(metadata=dict(self.metadata, **{key: value}),
+                             labels={"org.opencontainers.image.revision": "c" * 40})
+
+    def test_an_automatic_digest_without_a_usable_revision_is_refused(self):
+        # The ISO can only be named for the payload when the label says which
+        # commit that is; anything unnameable fails closed.
+        for label in ("c" * 7, "unknown", "", None, 12):
+            with self.subTest(revision=label), self.assertRaises(ValueError):
+                self.resolve(labels={"org.opencontainers.image.revision": label})
+        for labels in ({}, [], "none"):
+            with self.subTest(labels=labels), self.assertRaises(ValueError):
+                self.resolve(labels=labels)
 
     def test_untrusted_upstream_cannot_reach_artifact(self):
         for key, value in (("event", "pull_request"), ("head_branch", "feature"),
