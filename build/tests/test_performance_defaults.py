@@ -154,15 +154,35 @@ class PerformanceWiringTests(unittest.TestCase):
                    if "sddm.service" in e]
         self.assertIn("power-profiles-daemon.service", enables[0].replace("\\", " ").split())
 
-    def test_sddm_greeter_stays_on_x11(self):
+    def test_sddm_greeter_runs_on_wayland_with_kwin_compositor(self):
         text = (ROOT / "shared/installed-desktop-defaults.sh").read_text(encoding="utf-8")
-        self.assertIn("DisplayServer=x11", text)
+        self.assertIn("DisplayServer=wayland", text)
+        self.assertIn(
+            "CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1",
+            text,
+        )
+        self.assertIn("QT_WAYLAND_SHELL_INTEGRATION=layer-shell", text)
+        self.assertNotIn("DisplayServer=x11", text)
+
+    def test_greeter_packages_are_named_in_the_desktop_session_group(self):
+        text = CONTAINERFILE.read_text(encoding="utf-8")
+        for package in (
+            "layer-shell-qt",
+            "libqt6virtualkeyboard6",
+            "qml6-module-qtquick-virtualkeyboard",
+            "qt6-virtualkeyboard-plugin",
+        ):
+            self.assertIn(package, text)
 
     def test_workflow_smoke_checks_cover_performance_files(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         for needle in (
             "/usr/share/wayland-sessions/plasma.desktop",
             "/usr/bin/kwin_wayland",
+            "/usr/lib/x86_64-linux-gnu/qt6/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
+            "/usr/lib/x86_64-linux-gnu/qt6/plugins/wayland-shell-integration/liblayer-shell.so",
+            "DisplayServer=wayland",
+            "CompositorCommand=kwin_wayland",
             "graphical.target.wants/power-profiles-daemon.service",
             "/usr/lib/systemd/system-generators/zram-generator",
             "/usr/lib/sysctl.d/90-rowyn-performance.conf",

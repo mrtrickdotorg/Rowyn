@@ -188,8 +188,9 @@ RUN userdel --remove ubuntu && rm -f /etc/.pwd.lock
 # plasma-workspace carry the Plasma Wayland session — since Plasma 6.7
 # (Ubuntu 27.04) it is the only session upstream ships: the X11 session
 # was removed and plasma-session-x11 is an empty transitional package,
-# so it is no longer installed. xserver-xorg stays: the desktop
-# defaults configure SDDM's greeter on X11;
+# so it is no longer installed. xserver-xorg stays for XWayland
+# and user X11 applications; the desktop defaults run SDDM's
+# greeter on Wayland, with kwin_wayland as its compositor;
 # power-profiles-daemon, systemd-zram-generator, gamemode and
 # steam-devices (multiverse) are host plumbing for
 # shared/performance-defaults.sh and ride the gaming layer, whose
@@ -232,7 +233,8 @@ RUN userdel --remove ubuntu && rm -f /etc/.pwd.lock
 # nothing compiles on the user's machine) plus the matching userspace. The
 # nvidia-driver-615-open metapackage is deliberately not used: it hard-depends
 # on nvidia-dkms-615-open and dkms. Wayland (libnvidia-egl-wayland1 via
-# libnvidia-gl) and the X11 SDDM greeter (xserver-xorg-video-nvidia) are
+# libnvidia-gl) and the Xorg stack (xserver-xorg-video-nvidia, kept for
+# XWayland and user Xorg sessions now that the greeter is Wayland) are
 # covered. Whether nvidia or nouveau binds is decided at every boot by
 # shared/gpu-select.sh. The supported-GPU list the decision needs lives under
 # /usr/share/doc, which the base image's dpkg excludes drop, hence the
@@ -288,7 +290,8 @@ RUN apt-get update && \
         breeze breeze-gtk-theme breeze-icon-theme kde-style-breeze kde-cli-tools kdialog \
         plasma-nm plasma-pa xdg-desktop-portal-kde \
         bluedevil kscreen powerdevil \
-        kwin-wayland plasma-workspace && \
+        kwin-wayland plasma-workspace \
+        layer-shell-qt libqt6virtualkeyboard6 qml6-module-qtquick-virtualkeyboard qt6-virtualkeyboard-plugin && \
     apt-get purge -y plasma-discover-backend-snap snapd plasma-welcome && \
     rm -rf /var/lib/apt/lists/* /var/cache/* /var/log/* && \
     rm -f /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /etc/.pwd.lock && rm -rf /run/adduser && rm -rf /run/tmpkbd.* && rm -rf /run/blkid && \

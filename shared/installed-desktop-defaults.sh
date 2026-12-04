@@ -36,17 +36,17 @@ root_path() {
 install -d "$(root_path /etc/sddm.conf.d)"
 cat > "$(root_path /etc/sddm.conf.d/20-rowyn-desktop.conf)" <<'EOF'
 [General]
-DisplayServer=x11
+DisplayServer=wayland
 InputMethod=qtvirtualkeyboard
-GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard
+GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard,QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+
+[Wayland]
+CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
 
 [Theme]
 Current=breeze
 ThemeDir=/usr/share/sddm/themes
 CursorTheme=Breeze
-
-[X11]
-DisplayCommand=/usr/share/sddm/scripts/Xsetup
 EOF
 chmod 0644 "$(root_path /etc/sddm.conf.d/20-rowyn-desktop.conf)"
 

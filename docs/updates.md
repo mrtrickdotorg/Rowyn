@@ -143,6 +143,48 @@ successors (`RENAMED_DEBS`) for both install and parity; the
 reference manifest itself is untouched, and the live set's size
 is unchanged at 2,166 installed debs.
 
+### Greeter fix: SDDM runs on Wayland (2026-12-03)
+
+The 27.04 image's first install on real hardware (an HP
+EliteBook, 2026-12-03) booted to a dead login screen: the
+system came up fully — a TTY login worked and
+`startplasma-wayland` from it produced a healthy desktop —
+but SDDM's greeter never presented a usable display. The
+sentence in the base-move entry above, "SDDM's greeter still
+runs on it [Xorg]", was the defect: the shipped greeter
+config pinned `DisplayServer=x11`, a choice made before
+Plasma 6.7 removed the X11 session, and Xorg came up on the
+machine with no usable screen while the greeter process
+itself had died. Flipping the pin to Wayland on the machine
+did not help either, for a second, independent reason: the
+config carried no `[Wayland]` section, so SDDM 0.21 fell
+back to its default Wayland compositor, `weston`, which the
+image does not install — `kwin_wayland` was present all
+along but nothing pointed SDDM at it.
+
+The shipped config (`20-rowyn-desktop.conf`) now runs the
+greeter on Wayland with kwin as its compositor:
+
+- `DisplayServer=wayland`, the `[X11]` Xsetup stanza dropped
+  (Xorg stays in the image for XWayland and user X11 apps)
+- `[Wayland] CompositorCommand=kwin_wayland --drm
+  --no-lockscreen --no-global-shortcuts --locale1`
+- `GreeterEnvironment` gains
+  `QT_WAYLAND_SHELL_INTEGRATION=layer-shell`
+
+Two greeter inputs the config already referenced were only
+ever present by dependency closure, if at all; they are now
+named packages in the desktop-session group:
+`layer-shell-qt`, `libqt6virtualkeyboard6`,
+`qml6-module-qtquick-virtualkeyboard`, and
+`qt6-virtualkeyboard-plugin` — the last of these is the one
+that actually carries the Qt platform-input-context plugin
+the greeter loads for the pinned `qtvirtualkeyboard` input
+method (in tenacious the library packages alone do not).
+The image smoke now asserts both plugin files and the
+shipped greeter config, so a greeter regression fails the
+build instead of a first install.
+
 ## What a typical update downloads
 
 A client downloads only the layers whose digests it has never

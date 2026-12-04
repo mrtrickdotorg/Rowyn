@@ -644,6 +644,11 @@ jobs:
             test -e /etc/systemd/system/multi-user.target.wants/NetworkManager.service
             test -s /usr/share/wayland-sessions/plasma.desktop
             test -x /usr/bin/kwin_wayland
+            test -s /usr/lib/x86_64-linux-gnu/qt6/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so
+            test -s /usr/lib/x86_64-linux-gnu/qt6/plugins/wayland-shell-integration/liblayer-shell.so
+            grep -Fqx "DisplayServer=wayland" /etc/sddm.conf.d/20-rowyn-desktop.conf
+            grep -Fqx "CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1" /etc/sddm.conf.d/20-rowyn-desktop.conf
+            grep -Fq "QT_WAYLAND_SHELL_INTEGRATION=layer-shell" /etc/sddm.conf.d/20-rowyn-desktop.conf
             test -e /etc/systemd/system/graphical.target.wants/power-profiles-daemon.service
             test -s /usr/lib/systemd/zram-generator.conf
             grep -Fqx "zram-size = min(ram / 2, 8192)" /usr/lib/systemd/zram-generator.conf

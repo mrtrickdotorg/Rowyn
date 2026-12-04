@@ -846,7 +846,7 @@ class InstalledPayloadDesktopTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("[Unit]\nDescription=fixture\n")
 
-    def test_helper_writes_kde_x11_sddm_defaults_and_masks_only_unused_budgie_cache(self):
+    def test_helper_writes_kde_wayland_sddm_defaults_and_masks_only_unused_budgie_cache(self):
         with tempfile.TemporaryDirectory(prefix="rowyn-installed-desktop-") as temp:
             root = Path(temp)
             self.seed_units(root)
@@ -854,10 +854,19 @@ class InstalledPayloadDesktopTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
             config = (root / "etc/sddm.conf.d/20-rowyn-desktop.conf").read_text()
-            self.assertIn("DisplayServer=x11", config)
+            self.assertIn("DisplayServer=wayland", config)
             self.assertIn("Current=breeze", config)
-            self.assertIn("DisplayCommand=/usr/share/sddm/scripts/Xsetup", config)
-            self.assertIn("GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard", config)
+            self.assertIn(
+                "CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1",
+                config,
+            )
+            self.assertIn(
+                "GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard,QT_WAYLAND_SHELL_INTEGRATION=layer-shell",
+                config,
+            )
+            self.assertNotIn("DisplayServer=x11", config)
+            self.assertNotIn("[X11]", config)
+            self.assertNotIn("DisplayCommand=", config)
             self.assertNotIn("ubuntu-budgie", config)
             self.assertNotIn("budgie-sddm-display-setup", config)
 
