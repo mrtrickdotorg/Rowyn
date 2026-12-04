@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import urllib.error
 import urllib.request
 import zipfile
@@ -38,7 +39,38 @@ def trusted_run(run):
             "not a successful trusted main image release")
 
 
-def resolve(event_name, event, repository, ref, fetch=api, download=None):
+def registry_labels(digest):
+    """Read the digest's image-config labels from its registry, without credentials."""
+    result = subprocess.run(
+        ["skopeo", "inspect", "--no-creds", "docker://" + IMAGE + "@" + digest],
+        capture_output=True, text=True, timeout=180, check=False,
+    )
+    require(result.returncode == 0, "cannot inspect the image digest " + digest)
+    try:
+        labels = json.loads(result.stdout).get("Labels")
+    except (ValueError, AttributeError):
+        raise ValueError("unreadable image metadata for " + digest)
+    return labels or {}
+
+
+def verify_revision(sha, digest, inspect=None):
+    """The digest's revision label must name the commit the ISO is named for.
+
+    The ISO is named, signed and published for `sha`, but it installs whatever
+    its digest is, so nothing else ties the two together: ISO 47254278906 was
+    named 8b189196 and installed the payload labelled 3025126.
+    """
+    labels = (inspect or registry_labels)(digest)
+    require(isinstance(labels, dict), "invalid image labels")
+    revision = labels.get("org.opencontainers.image.revision")
+    require(revision == sha,
+            "image " + digest + " carries org.opencontainers.image.revision=" + repr(revision) +
+            ", not source_sha " + sha + ": the ISO would be named for one commit and install "
+            "another; dispatch the digest's own revision as source_sha")
+    return revision
+
+
+def resolve(event_name, event, repository, ref, fetch=api, download=None, inspect=None):
     require(repository == REPO, "unexpected repository")
     if event_name == "workflow_dispatch":
         require(ref == "refs/heads/main", "manual ISO releases require main")
@@ -73,6 +105,7 @@ def resolve(event_name, event, repository, ref, fetch=api, download=None):
         digest = metadata["digest"]
     require(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha), "invalid source SHA")
     require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "invalid image digest")
+    verify_revision(sha, digest, inspect)
     return {"image_ref": IMAGE + ":" + sha, "image_digest": digest,
             "source_sha": sha, "source_image": IMAGE + "@" + digest}
 

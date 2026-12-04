@@ -32,6 +32,7 @@ cd "$repo_root"
 QEMU="${ROWYN_SMOKE_QEMU:-qemu-system-x86_64}"
 XORRISO="${ROWYN_SMOKE_XORRISO:-xorriso}"
 MKFS="${ROWYN_SMOKE_MKFS:-mkfs.ext4}"
+SKOPEO="${ROWYN_SMOKE_SKOPEO:-skopeo}"
 TIMEOUT="${ROWYN_SMOKE_TIMEOUT:-7200}"
 # The guest script's first line proves the live system booted and systemd.run=
 # reached it. Without one, an unbootable VM must not consume the install
@@ -81,12 +82,36 @@ mkdir -p "$work"
 serial="$work/serial.log"
 qemu_pid=""
 
+source_digest=""
+revision="unknown"
+
+# What this ISO installs, as opposed to what it is named for: the payload
+# digest's own org.opencontainers.image.revision label. The ISO is named and
+# signed for the commit in its filename, so when the two disagree the install
+# ships a different commit than the one that was verified (ISO 47254278906 was
+# named 8b189196 and installed 3025126). The workflow now refuses that pair at
+# dispatch; the report records the digest's revision so the artifact says what
+# an existing ISO actually installs.
+payload_provenance() {
+    local metadata="${iso%.iso}.json" raw=""
+    [ -r "$metadata" ] || return 0
+    source_digest="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("source_digest") or "")' "$metadata" 2>/dev/null || true)"
+    [[ "$source_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { source_digest=""; return 0; }
+    command -v "$SKOPEO" >/dev/null || return 0
+    raw="$("$SKOPEO" inspect --no-creds "docker://ghcr.io/mrtrickdotorg/rowyn@${source_digest}" 2>/dev/null || true)"
+    [ -n "$raw" ] || return 0
+    revision="$(python3 -c 'import json, sys; print((json.load(sys.stdin).get("Labels") or {}).get("org.opencontainers.image.revision") or "unknown")' <<< "$raw" 2>/dev/null || true)"
+    [ -n "$revision" ] || revision="unknown"
+}
+
 # One durable answer for whoever reads the artifact; the console says the same
 # thing as it happens.
 report() {
     {
         echo "verdict=$1"
         echo "iso=$iso"
+        echo "source_digest=${source_digest:-unknown}"
+        echo "revision=$revision"
         sha256sum "$iso" 2>/dev/null || true
     } > "$work/iso-smoke-report.txt"
 }
@@ -115,6 +140,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[iso-smoke] ISO: $iso"
+payload_provenance
+echo "[iso-smoke] installing revision: $revision (payload ${source_digest:-unknown})"
 echo "[iso-smoke] work: $work"
 
 # The ISO's own live media, not a rebuilt root: casper needs the kernel, the

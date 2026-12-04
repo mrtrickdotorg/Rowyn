@@ -237,6 +237,31 @@ jobs:
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'refs/heads/main' }}
           persist-credentials: false
 
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@36e9a5af4eddb91fc11aec4c6f6f79b3cc0cb523 # main as of 2026-10-29
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: false
+
+      - name: Ensure podman
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          # skopeo must exist before "Resolve exact signed image": that step
+          # reads org.opencontainers.image.revision off the requested digest
+          # and refuses a digest that belongs to another commit.
+          if ! command -v podman >/dev/null || ! command -v mkfs.btrfs >/dev/null || ! command -v skopeo >/dev/null || ! python3 -c 'import yaml' >/dev/null 2>&1; then
+            sudo apt-get update -o Acquire::Retries=3
+            sudo apt-get install -y --no-install-recommends podman btrfs-progs skopeo python3-yaml
+          fi
+          podman --version
+          mkfs.btrfs --version
+          skopeo --version
+
       - name: Resolve the pinned Ubuntu live image
         shell: bash --noprofile --norc -euo pipefail {0}
         run: echo "UBUNTU_LIVE_IMAGE=$(python3 build/ubuntu-pin-bump.py --pinned)" >> "${GITHUB_ENV}"
@@ -262,28 +287,6 @@ jobs:
             --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/build.yml@refs/heads/main" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             "${SOURCE_IMAGE}"
-
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@36e9a5af4eddb91fc11aec4c6f6f79b3cc0cb523 # main as of 2026-10-29
-        with:
-          preinstalled-runtimes: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: false
-
-      - name: Ensure podman
-        shell: bash --noprofile --norc -euo pipefail {0}
-        run: |
-          if ! command -v podman >/dev/null || ! command -v mkfs.btrfs >/dev/null || ! command -v skopeo >/dev/null || ! python3 -c 'import yaml' >/dev/null 2>&1; then
-            sudo apt-get update -o Acquire::Retries=3
-            sudo apt-get install -y --no-install-recommends podman btrfs-progs skopeo python3-yaml
-          fi
-          podman --version
-          mkfs.btrfs --version
-          skopeo --version
 
       - name: Provision compressed Podman storage
         uses: ./.github/actions/setup-compressed-storage

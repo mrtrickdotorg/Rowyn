@@ -35,7 +35,7 @@ class SourceTests(unittest.TestCase):
         self.artifact = dict(id=7, name="rowyn-image-metadata-" + SHA, expired=False, size_in_bytes=500)
         self.calls = []
 
-    def resolve(self, run=None, metadata=None, artifact=None, entries=None):
+    def resolve(self, run=None, metadata=None, artifact=None, entries=None, labels=None):
         run = self.upstream if run is None else run
         metadata = self.metadata if metadata is None else metadata
         artifact = self.artifact if artifact is None else artifact
@@ -52,14 +52,23 @@ class SourceTests(unittest.TestCase):
         def download(ident):
             self.assertEqual(ident, 7)
             return data.getvalue()
+        def inspect(digest):
+            self.assertEqual(digest, DIGEST)
+            return {"org.opencontainers.image.revision": SHA} if labels is None else labels
         return source.resolve("workflow_run", {"workflow_run": self.upstream}, source.REPO,
-                              "refs/heads/main", fetch, download)
+                              "refs/heads/main", fetch, download, inspect)
 
     def test_exact_run_artifact_and_canonical_digest(self):
         result = self.resolve()
         self.assertEqual(result, dict(image_ref=source.IMAGE + ":" + SHA, source_sha=SHA,
                                      image_digest=DIGEST, source_image=source.IMAGE + "@" + DIGEST))
         self.assertEqual(self.calls, ["/actions/runs/42", "/actions/runs/42/artifacts?per_page=100"])
+
+    def test_an_upstream_digest_from_another_commit_is_refused(self):
+        # Same guard on the automatic path: a metadata artifact that names a
+        # digest built from a different commit must not become an ISO.
+        with self.assertRaises(ValueError):
+            self.resolve(labels={"org.opencontainers.image.revision": "c" * 40})
 
     def test_untrusted_upstream_cannot_reach_artifact(self):
         for key, value in (("event", "pull_request"), ("head_branch", "feature"),
@@ -117,18 +126,74 @@ class SourceTests(unittest.TestCase):
         event = {"inputs": {"image_digest": DIGEST, "source_sha": SHA}}
         def no_api(path):
             self.fail("manual path must not select an image from API: " + path)
-        result = source.resolve("workflow_dispatch", event, source.REPO, "refs/heads/main", no_api)
+        def labels(digest):
+            self.assertEqual(digest, DIGEST)
+            return {"org.opencontainers.image.revision": SHA}
+        result = source.resolve("workflow_dispatch", event, source.REPO, "refs/heads/main",
+                                no_api, None, labels)
         self.assertEqual(result["source_image"], source.IMAGE + "@" + DIGEST)
         for name, repo, ref in (("push", source.REPO, "refs/heads/main"),
                                 ("workflow_dispatch", "fork/Rowyn", "refs/heads/main"),
                                 ("workflow_dispatch", source.REPO, "refs/heads/feature")):
             with self.assertRaises(ValueError):
-                source.resolve(name, event, repo, ref, no_api)
+                source.resolve(name, event, repo, ref, no_api, None, labels)
         for field in ("image_digest", "source_sha"):
             bad = copy.deepcopy(event)
             bad["inputs"][field] += "\nmalicious=value"
             with self.assertRaises(ValueError):
-                source.resolve("workflow_dispatch", bad, source.REPO, "refs/heads/main", no_api)
+                source.resolve("workflow_dispatch", bad, source.REPO, "refs/heads/main",
+                               no_api, None, labels)
+
+    def test_a_digest_from_another_commit_is_refused(self):
+        # The ISO is named, signed and published for source_sha but installs
+        # whatever its digest is. ISO 47254278906 was named 8b189196 and
+        # installed the payload labelled 3025126, so the pair is refused before
+        # anything is built rather than shipped under the wrong name.
+        event = {"inputs": {"image_digest": DIGEST, "source_sha": SHA}}
+        def no_api(path):
+            self.fail("manual path must not select an image from API: " + path)
+        for label in ("c" * 40, SHA[:7], "unknown", "", None):
+            with self.subTest(revision=label), self.assertRaises(ValueError) as raised:
+                source.resolve("workflow_dispatch", event, source.REPO, "refs/heads/main",
+                               no_api, None, lambda digest, label=label: {
+                                   "org.opencontainers.image.revision": label})
+            self.assertIn("org.opencontainers.image.revision", str(raised.exception))
+            self.assertIn("source_sha " + SHA, str(raised.exception))
+        # No label at all, and labels that are not a mapping, must fail closed.
+        for labels in ({}, [], "none"):
+            with self.subTest(labels=labels), self.assertRaises(ValueError):
+                source.resolve("workflow_dispatch", event, source.REPO, "refs/heads/main",
+                               no_api, None, lambda digest, labels=labels: labels)
+
+
+class RegistryLabelTests(unittest.TestCase):
+    def test_reads_the_digest_labels_with_skopeo_and_no_credentials(self):
+        with tempfile.TemporaryDirectory(prefix="rowyn-skopeo-") as temp:
+            temp = Path(temp)
+            log = temp / "arguments.json"
+            binary = temp / "skopeo"
+            binary.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                              'from pathlib import Path\n'
+                              'Path(os.environ["TEST_LOG"]).write_text(json.dumps(sys.argv[1:]))\n'
+                              'print(json.dumps({"Labels": {"org.opencontainers.image.revision": "'
+                              + SHA + '"}}))\n')
+            binary.chmod(0o755)
+            with patch.dict(os.environ, PATH=str(temp), TEST_LOG=str(log)):
+                self.assertEqual(source.registry_labels(DIGEST)["org.opencontainers.image.revision"], SHA)
+            self.assertEqual(json.loads(log.read_text()),
+                             ["inspect", "--no-creds", "docker://" + source.IMAGE + "@" + DIGEST])
+
+    def test_an_unreadable_registry_fails_closed(self):
+        for body in ('import sys; sys.exit(3)',
+                     'print("not json")',
+                     'print("[]")'):
+            with self.subTest(body=body), tempfile.TemporaryDirectory(prefix="rowyn-skopeo-") as temp:
+                binary = Path(temp) / "skopeo"
+                binary.write_text("#!/usr/bin/python3\n" + body + "\n")
+                binary.chmod(0o755)
+                with patch.dict(os.environ, PATH=temp):
+                    with self.assertRaises(ValueError):
+                        source.registry_labels(DIGEST)
 
 
 class PodmanInvocationTests(unittest.TestCase):
@@ -220,6 +285,11 @@ class WorkflowTests(unittest.TestCase):
                               "persist-credentials": False})
         names = [step["name"] for step in steps]
         self.assertLess(names.index("Resolve exact signed image"), names.index("Verify fixed payload signer before privileged build"))
+        # Resolution reads the digest's revision label with skopeo, so the tool
+        # has to be installed before the step that refuses a mismatched digest.
+        ensure = steps[names.index("Ensure podman")]
+        self.assertIn("skopeo", ensure["run"])
+        self.assertLess(names.index("Ensure podman"), names.index("Resolve exact signed image"))
         self.assertLess(names.index("Verify fixed payload signer before privileged build"), names.index("Provision compressed Podman storage"))
         text = (ROOT / ".github/workflows/installer-iso.yml").read_text()
         self.assertNotIn("needs.build", text)

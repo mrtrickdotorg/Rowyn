@@ -37,6 +37,16 @@ FAKE_MKFS = r'''#!/usr/bin/env python3
 import pathlib, sys
 pathlib.Path(sys.argv[-1]).write_bytes(b"\x00" * 4096)
 '''
+# Stands in for skopeo inspect: the harness reads the payload digest's
+# org.opencontainers.image.revision label from the registry, not from the ISO's
+# filename. FAKE_SKOPEO_EXIT models an unreadable registry.
+FAKE_SKOPEO = r'''#!/usr/bin/env python3
+import json, os, sys
+if int(os.environ.get("FAKE_SKOPEO_EXIT", "0")):
+    sys.exit(int(os.environ["FAKE_SKOPEO_EXIT"]))
+print(json.dumps({"Labels": {
+    "org.opencontainers.image.revision": os.environ.get("FAKE_SKOPEO_REVISION", "unset")}}))
+'''
 # Stands in for qemu-system-x86_64: writes the serial console the real VM
 # would produce, then exits or stays alive like a hung guest.
 FAKE_QEMU = r'''#!/usr/bin/env python3
@@ -73,10 +83,13 @@ class SmokeHarnessTests(unittest.TestCase):
         self.root = Path(self.scratch.name)
         self.iso = self.root / ("rowyn-custom-installer-" + "a" * 40 + ".iso")
         self.iso.write_bytes(b"iso")
+        self.metadata = self.iso.with_suffix(".json")
+        self.digest = "sha256:" + "b" * 64
+        self.write_metadata(self.digest)
         tools = self.root / "tools"
         tools.mkdir()
         for name, body in (("xorriso", FAKE_XORRISO), ("mkfs.ext4", FAKE_MKFS),
-                           ("qemu-system-x86_64", FAKE_QEMU)):
+                           ("skopeo", FAKE_SKOPEO), ("qemu-system-x86_64", FAKE_QEMU)):
             tool = tools / name
             tool.write_text(body)
             tool.chmod(0o755)
@@ -88,8 +101,15 @@ class SmokeHarnessTests(unittest.TestCase):
     def tearDown(self):
         self.scratch.cleanup()
 
+    def write_metadata(self, digest):
+        self.metadata.write_text(json.dumps({
+            "source_image": "ghcr.io/mrtrickdotorg/rowyn@" + digest,
+            "source_digest": digest,
+        }))
+
     def run_harness(self, serial="", timeout="60", sleep="", exit_code="0", boot_timeout="1800",
-                    boot_only="0", expect="ok", guest=None, negative_key=None):
+                    boot_only="0", expect="ok", guest=None, negative_key=None,
+                    revision="unset", skopeo_exit="0"):
         env = dict(
             os.environ,
             ROWYN_SMOKE_QEMU=str(self.tools / "qemu-system-x86_64"),
@@ -107,6 +127,9 @@ class SmokeHarnessTests(unittest.TestCase):
             FAKE_SERIAL_TEXT=serial,
             FAKE_QEMU_SLEEP=sleep,
             FAKE_QEMU_EXIT=exit_code,
+            FAKE_SKOPEO_REVISION=revision,
+            FAKE_SKOPEO_EXIT=skopeo_exit,
+            PATH=str(self.tools) + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         )
         if guest is not None:
             env["ROWYN_SMOKE_GUEST"] = str(guest)
@@ -124,6 +147,33 @@ class SmokeHarnessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("verdict=ok", (self.evidence / "iso-smoke-report.txt").read_text())
         self.assertTrue((self.evidence / "serial.log").is_file())
+
+    def test_report_records_the_revision_the_iso_installs(self):
+        # The name comes from source_sha and the payload from the digest; the
+        # report says which commit the digest actually carries.
+        revision = "d" * 40
+        result = self.run_harness(serial="ROWYN-SMOKE-RESULT ok\n", revision=revision)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        report = (self.evidence / "iso-smoke-report.txt").read_text().splitlines()
+        self.assertIn("revision=" + revision, report)
+        self.assertIn("source_digest=" + self.digest, report)
+        self.assertIn("installing revision: " + revision, result.stdout)
+
+    def test_report_does_not_invent_a_revision_without_payload_metadata(self):
+        self.metadata.unlink()
+        result = self.run_harness(serial="ROWYN-SMOKE-RESULT ok\n", revision="d" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        report = (self.evidence / "iso-smoke-report.txt").read_text().splitlines()
+        self.assertIn("revision=unknown", report)
+        self.assertIn("source_digest=unknown", report)
+
+    def test_report_says_unknown_when_the_registry_cannot_be_read(self):
+        result = self.run_harness(serial="ROWYN-SMOKE-RESULT ok\n", revision="d" * 40,
+                                  skopeo_exit="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        report = (self.evidence / "iso-smoke-report.txt").read_text().splitlines()
+        self.assertIn("revision=unknown", report)
+        self.assertIn("source_digest=" + self.digest, report)
 
     def test_signature_rejection_fails_and_names_the_policy(self):
         result = self.run_harness(serial=SIGNATURE_FAILURE)

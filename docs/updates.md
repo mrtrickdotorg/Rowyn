@@ -460,6 +460,13 @@ touches one of them without the others reintroduces the gap:
   throwaway public key at `/usr/share/rowyn/update.pub` and passes
   only on the containers signature rejection. That is the half no
   unit test covers: bootc itself refusing an untrusted source.
+- `build/iso-source.py` reads the requested digest's own
+  `org.opencontainers.image.revision` label and fails the run unless
+  it equals `source_sha`, on automatic and manual runs alike, so an
+  ISO cannot be named, signed and published for one commit while
+  installing another (ISO 47254278906 was named 8b189196 and
+  installed 3025126). The ISO's smoke report records `revision=` and
+  `source_digest=` for the artifact reader.
 - `test_install_source_carries_the_update_channel_signature` pins
   the promote step (source digest, update key, verification, and
   its place before the destination signing) and
