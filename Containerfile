@@ -24,7 +24,7 @@ COPY build-assets/ /assets
 
 # Digest-pinned; must equal UBUNTU_LIVE_IMAGE in .github/workflows/installer-iso.yml
 # (build/ubuntu-only-check.py enforces this). The guard makes a wrong digest fail fast.
-FROM docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd AS base
+FROM docker.io/library/ubuntu@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c AS base
 RUN . /etc/os-release && test "$ID" = ubuntu && test "$VERSION_ID" = 27.04
 
 # USN-8996-1 (CVE-2026-109518): a published base image can still carry a

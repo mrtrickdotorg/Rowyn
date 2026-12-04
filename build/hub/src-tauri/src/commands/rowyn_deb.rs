@@ -23,7 +23,7 @@ const NAME: &str = "rowyn-deb";
 // and a moving tag cannot decide which image a managed environment is
 // verified against. build/tests pin the two modules to the same digest.
 const IMAGE: &str =
-    "docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd";
+    "docker.io/library/ubuntu@sha256:158da66495647cbf4d8b6d341dcb76e7d85f97baa4e3e86712817d50692d392c";
 const IMAGE_TAG_ALIAS: &str = "docker.io/library/ubuntu:27.04";
 // USN-8996-1 (CVE-2026-109518): no published Ubuntu image carries this
 // fix yet, so the managed container installs the fixed apt itself
