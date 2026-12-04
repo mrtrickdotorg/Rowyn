@@ -21,6 +21,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "build/iso-smoke.sh"
 GUEST = ROOT / "build/iso-smoke-guest.sh"
+NEGATIVE_GUEST = ROOT / "build/iso-smoke-guest-negative.sh"
+NEGATIVE_KEY = ROOT / "build/tests/fixtures/negative-update.pub"
+UPDATE_KEY = ROOT / "keys/update.pub"
 WORKFLOW = ROOT / ".github/workflows/installer-iso.yml"
 
 FAKE_XORRISO = r'''#!/usr/bin/env python3
@@ -54,6 +57,14 @@ SIGNATURE_FAILURE = (
     "invalid signature when validating ASN.1 encoded signature\n"
     "ROWYN-SMOKE-RESULT failed status=1\n"
 )
+# What the negative guest prints before it drives the helper, so a positive
+# failure in the same ISO cannot be mistaken for the negative control's.
+NEGATIVE_MARKER = (
+    "ROWYN-SMOKE negative: source=ghcr.io/mrtrickdotorg/rowyn@sha256:" + "b" * 64
+    + " target=ghcr.io/mrtrickdotorg/rowyn:stable disk=/dev/vda\n"
+    "ROWYN-SMOKE negative: /usr/share/rowyn/update.pub now carries a throwaway key; "
+    "the install must fail the signature policy\n"
+)
 
 
 class SmokeHarnessTests(unittest.TestCase):
@@ -78,7 +89,7 @@ class SmokeHarnessTests(unittest.TestCase):
         self.scratch.cleanup()
 
     def run_harness(self, serial="", timeout="60", sleep="", exit_code="0", boot_timeout="1800",
-                    boot_only="0"):
+                    boot_only="0", expect="ok", guest=None, negative_key=None):
         env = dict(
             os.environ,
             ROWYN_SMOKE_QEMU=str(self.tools / "qemu-system-x86_64"),
@@ -89,6 +100,7 @@ class SmokeHarnessTests(unittest.TestCase):
             ROWYN_SMOKE_TIMEOUT=timeout,
             ROWYN_SMOKE_BOOT_TIMEOUT=boot_timeout,
             ROWYN_SMOKE_BOOT_ONLY=boot_only,
+            ROWYN_SMOKE_EXPECT=expect,
             ROWYN_SMOKE_POLL="1",
             OVMF_CODE=str(self.root / "OVMF_CODE_4M.fd"),
             OVMF_VARS=str(self.root / "OVMF_VARS_4M.fd"),
@@ -96,6 +108,10 @@ class SmokeHarnessTests(unittest.TestCase):
             FAKE_QEMU_SLEEP=sleep,
             FAKE_QEMU_EXIT=exit_code,
         )
+        if guest is not None:
+            env["ROWYN_SMOKE_GUEST"] = str(guest)
+        if negative_key is not None:
+            env["ROWYN_SMOKE_NEGATIVE_KEY"] = str(negative_key)
         return subprocess.run(
             ["/bin/bash", str(HARNESS), str(self.iso)],
             env=env, capture_output=True, text=True, timeout=120)
@@ -117,6 +133,39 @@ class SmokeHarnessTests(unittest.TestCase):
         self.assertIn("::error::", result.stderr)
         self.assertIn("keys/update.pub", result.stderr)
         self.assertIn("verdict=failed", (self.evidence / "iso-smoke-report.txt").read_text())
+
+    def test_the_negative_run_passes_only_on_the_signature_rejection(self):
+        result = self.run_harness(serial=NEGATIVE_MARKER + SIGNATURE_FAILURE,
+                                  expect="sigpolicy")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("negative control requires", result.stdout)
+        self.assertIn("verdict=rejected",
+                      (self.evidence / "iso-smoke-report.txt").read_text())
+
+    def test_the_negative_run_fails_when_the_install_fails_for_another_reason(self):
+        # A registry timeout must not be read as the policy doing its job.
+        serial = NEGATIVE_MARKER + "ROWYN-SMOKE-RESULT failed registry_unreachable\n"
+        result = self.run_harness(serial=serial, expect="sigpolicy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not with the containers signature-policy rejection", result.stderr)
+        self.assertIn("verdict=failed",
+                      (self.evidence / "iso-smoke-report.txt").read_text())
+
+    def test_the_negative_run_fails_when_the_install_succeeds_anyway(self):
+        serial = NEGATIVE_MARKER + (
+            "ROWYN-SMOKE-RESULT ok source=ghcr.io/mrtrickdotorg/rowyn@sha256:"
+            + "b" * 64 + "\n")
+        result = self.run_harness(serial=serial, expect="sigpolicy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("negative control is broken", result.stderr)
+
+    def test_the_negative_run_requires_the_swapped_key_evidence(self):
+        # The positive guest's policy failure looks the same on the console; the
+        # marker is what proves this boot actually replaced the trusted key.
+        result = self.run_harness(serial=SIGNATURE_FAILURE, expect="sigpolicy")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("verdict=rejected",
+                         (self.evidence / "iso-smoke-report.txt").read_text())
 
     def test_guest_that_never_reports_times_out(self):
         result = self.run_harness(serial="booting...\n", timeout="2", sleep="60")
@@ -236,6 +285,43 @@ class GuestScriptTests(unittest.TestCase):
         self.assertIn("exec >/dev/console 2>&1", self.text)
 
 
+class NegativeGuestScriptTests(unittest.TestCase):
+    def setUp(self):
+        self.text = NEGATIVE_GUEST.read_text()
+
+    def test_replaces_the_trusted_key_with_the_throwaway_fixture(self):
+        self.assertIn("throwaway=/mnt/negative-update.pub", self.text)
+        self.assertIn('install -m 0644 "$throwaway" "$update_key"', self.text)
+        self.assertIn('cmp -s "$throwaway" "$update_key"', self.text)
+        # Same path the policy names, different contents: the check changes
+        # trust anchor, never the policy shape.
+        self.assertIn("update_key=/usr/share/rowyn/update.pub", self.text)
+        self.assertIn("grep -q 'update\\.pub' \"$policy\"", self.text)
+
+    def test_drives_the_same_flat_helper_payload_as_the_positive_guest(self):
+        self.assertIn('"$helper" --operation bootc-install', self.text)
+        self.assertIn('"subcommand":"to-disk"', self.text)
+        self.assertNotIn('"kind"', self.text)
+        self.assertNotIn('"request"', self.text)
+        self.assertNotIn("bootc install", self.text)
+
+    def test_never_reports_an_install_as_expected(self):
+        self.assertNotIn("ROWYN-SMOKE-RESULT ok", self.text)
+        self.assertIn("install_succeeded_after_key_swap", self.text)
+        self.assertIn("ROWYN-SMOKE-RESULT failed", self.text)
+
+
+class NegativeKeyFixtureTests(unittest.TestCase):
+    def test_is_a_public_key_that_is_not_the_update_key(self):
+        text = NEGATIVE_KEY.read_text()
+        self.assertTrue(text.startswith("-----BEGIN PUBLIC KEY-----"))
+        self.assertTrue(text.rstrip().endswith("-----END PUBLIC KEY-----"))
+        self.assertNotIn("PRIVATE", text)
+        # A fixture equal to the shipped key would install normally and turn
+        # the negative control into a no-op.
+        self.assertNotEqual(text, UPDATE_KEY.read_text())
+
+
 class WorkflowGateTests(unittest.TestCase):
     def setUp(self):
         self.workflow = yaml.safe_load(WORKFLOW.read_text())
@@ -271,16 +357,41 @@ class WorkflowGateTests(unittest.TestCase):
             (ROOT / "build/iso-smoke.sh").read_text().split(
                 'TIMEOUT="${ROWYN_SMOKE_TIMEOUT:-')[1].split("}")[0]), 3600)
 
+    def test_the_negative_control_is_dispatch_only_and_leaves_publishing_alone(self):
+        proof = self.names.index("Prove the smoke test rejects a source without the update key")
+        step = self.steps[proof]
+        self.assertIn("github.event.inputs.negative_control == 'true'", step["if"])
+        self.assertEqual(step["env"]["ROWYN_SMOKE_EXPECT"], "sigpolicy")
+        self.assertEqual(step["env"]["ROWYN_SMOKE_GUEST"], "build/iso-smoke-guest-negative.sh")
+        self.assertEqual(step["env"]["ROWYN_SMOKE_EVIDENCE"], "output/iso-smoke-negative")
+        # It runs after the positive import and before anything is signed,
+        # uploaded or published, which stays unconditional: the ISO is the
+        # ordinary signed one, only the extra boot differs.
+        self.assertGreater(proof, self.names.index(
+            "Boot the installer ISO in QEMU and import the payload"))
+        self.assertLess(proof, self.names.index("ISO summary, checksums, and signature"))
+        sign = self.steps[self.names.index("ISO summary, checksums, and signature")]
+        self.assertNotIn("if", sign)
+        for name in ("Sign R2 copies of the ISO checksum", "Upload ISO to Cloudflare R2",
+                     "Upload custom installer ISO"):
+            self.assertNotIn("negative_control",
+                             self.steps[self.names.index(name)].get("if", ""))
+        dispatch = self.workflow[True]["workflow_dispatch"]["inputs"]["negative_control"]
+        self.assertEqual(dispatch["type"], "boolean")
+        self.assertIs(dispatch["default"], False)
+
     def test_smoke_evidence_uploads_without_gating_the_artifact(self):
         step = next(step for step in self.steps
                     if step.get("name") == "Upload ISO smoke evidence")
         self.assertIn("!cancelled()", step["if"])
-        self.assertEqual(step["with"]["path"], "output/iso-smoke/")
+        self.assertIn("output/iso-smoke/", step["with"]["path"])
+        self.assertIn("output/iso-smoke-negative/", step["with"]["path"])
         self.assertEqual(step["with"]["if-no-files-found"], "warn")
 
     def test_iso_script_changes_trigger_the_iso_workflow(self):
         paths = self.workflow[True]["push"]["paths"]
-        for entry in ("build/iso-smoke.sh", "build/iso-smoke-guest.sh", "build/tests/**"):
+        for entry in ("build/iso-smoke.sh", "build/iso-smoke-guest.sh",
+                      "build/iso-smoke-guest-negative.sh", "build/tests/**"):
             self.assertIn(entry, paths)
 
 

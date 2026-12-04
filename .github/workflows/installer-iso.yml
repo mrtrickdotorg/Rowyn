@@ -15,6 +15,11 @@ on:
         description: Original payload commit (40 lowercase hex characters)
         required: true
         type: string
+      negative_control:
+        description: Extra QEMU boot that must fail the containers signature policy
+        required: false
+        type: boolean
+        default: false
   # ISO-only changes validate here; dispatch an explicit digest to rebuild the ISO.
   # Combined image/ISO changes get exactly one ISO via workflow_run.
   push:
@@ -34,6 +39,7 @@ on:
       - build/assemble-iso.sh
       - build/iso-smoke.sh
       - build/iso-smoke-guest.sh
+      - build/iso-smoke-guest-negative.sh
       - build/rootful-podman.sh
       - build/iso-source.py
       - build/validate.sh
@@ -376,12 +382,33 @@ jobs:
             qemu-system-x86 ovmf e2fsprogs xorriso
           ./build/iso-smoke.sh
 
+      - name: Prove the smoke test rejects a source without the update key
+        # Dispatch-only negative control: same ISO, same helper argv, same
+        # policy file. The negative guest replaces /usr/share/rowyn/update.pub
+        # with the throwaway key on the smoke media, so bootc must refuse the
+        # source in the containers signature check. A pass here proves a silent
+        # install of an untrusted source is impossible; the positive step above
+        # already proved the ISO installs its own signed digest.
+        if: ${{ github.event.inputs.negative_control == 'true' }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        env:
+          ROWYN_SMOKE_EXPECT: sigpolicy
+          ROWYN_SMOKE_GUEST: build/iso-smoke-guest-negative.sh
+          ROWYN_SMOKE_EVIDENCE: output/iso-smoke-negative
+          ROWYN_SMOKE_BOOT_TIMEOUT: "1200"
+          # The rejection happens at manifest authentication, before any layer
+          # is pulled, so this budget is generous rather than tight.
+          ROWYN_SMOKE_TIMEOUT: "1800"
+        run: ./build/iso-smoke.sh
+
       - name: Upload ISO smoke evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rowyn-iso-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          path: output/iso-smoke/
+          path: |
+            output/iso-smoke/
+            output/iso-smoke-negative/
           retention-days: 7
           if-no-files-found: warn
 

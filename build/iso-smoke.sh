@@ -16,6 +16,12 @@
 # ROWYN_SMOKE_BOOT_ONLY=1 the run stops at the guest script's first line, which
 # proves the firmware boot and the systemd.run= path in minutes.
 #
+# ROWYN_SMOKE_EXPECT=sigpolicy inverts the verdict for the negative control: the
+# run passes only when the helper failed, the negative guest left its marker in
+# the log and the console carries containers' signature rejection. Every other
+# outcome - a boot timeout, an unreachable registry, an import that succeeded
+# anyway - stays a failure.
+#
 # Conventions (OVMF paths, TCG when there is no /dev/kvm, serial log) follow
 # build/run-vm.sh, which boots an already-built disk rather than an ISO.
 set -euo pipefail
@@ -38,6 +44,10 @@ DISK_GIB="${ROWYN_SMOKE_DISK_GIB:-32}"
 KEEP="${ROWYN_SMOKE_KEEP:-0}"
 EVIDENCE="${ROWYN_SMOKE_EVIDENCE:-}"
 BOOT_ONLY="${ROWYN_SMOKE_BOOT_ONLY:-0}"
+EXPECT="${ROWYN_SMOKE_EXPECT:-ok}"
+GUEST_SCRIPT="${ROWYN_SMOKE_GUEST:-build/iso-smoke-guest.sh}"
+NEGATIVE_KEY="${ROWYN_SMOKE_NEGATIVE_KEY:-build/tests/fixtures/negative-update.pub}"
+SIGPOLICY_PATTERN='None of the signatures were accepted|signature verification failed|invalid signature when validating ASN\.1'
 OVMF_CODE="${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
 OVMF_VARS="${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
 
@@ -56,6 +66,15 @@ fi
 for tool in "$QEMU" "$XORRISO" "$MKFS"; do
     command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 2; }
 done
+case "$EXPECT" in
+    ok|sigpolicy) ;;
+    *) echo "ROWYN_SMOKE_EXPECT must be ok or sigpolicy, not '$EXPECT'" >&2; exit 2 ;;
+esac
+[ -r "$GUEST_SCRIPT" ] || { echo "missing guest script: $GUEST_SCRIPT" >&2; exit 2; }
+if [ "$EXPECT" = sigpolicy ] && [ ! -s "$NEGATIVE_KEY" ]; then
+    echo "missing throwaway update key: $NEGATIVE_KEY" >&2
+    exit 2
+fi
 
 work="${ROWYN_SMOKE_WORKDIR:-$(mktemp -d "${TMPDIR:-/tmp}/rowyn-iso-smoke.XXXXXX")}"
 mkdir -p "$work"
@@ -111,7 +130,12 @@ truncate -s "${DISK_GIB}G" "$work/disk.img"
 # Script delivery: a tiny read-only ext4 image the guest mounts by label. No
 # file is added to the ISO, and nothing is typed into a shell in the guest.
 mkdir -p "$work/smoke-fs"
-install -m 0755 build/iso-smoke-guest.sh "$work/smoke-fs/iso-smoke-guest.sh"
+install -m 0755 "$GUEST_SCRIPT" "$work/smoke-fs/iso-smoke-guest.sh"
+if [ "$EXPECT" = sigpolicy ]; then
+    # The negative guest swaps this over /usr/share/rowyn/update.pub inside the
+    # live system; it never travels in the ISO, so the ISO stays the real one.
+    install -m 0644 "$NEGATIVE_KEY" "$work/smoke-fs/negative-update.pub"
+fi
 truncate -s 16M "$work/smoke.img"
 "$MKFS" -q -F -L ROWYN_SMOKE -d "$work/smoke-fs" "$work/smoke.img"
 
@@ -184,16 +208,45 @@ while :; do
 done
 
 stop_qemu
+
+# The negative run inverts the verdict, but only on the evidence it is asking
+# for: the negative guest spoke, the helper failed, and the console carries the
+# containers signature rejection. A bare non-zero exit is not enough, because a
+# boot timeout or an unreachable registry would look the same.
+if [ "$EXPECT" = sigpolicy ] \
+   && [ "$verdict" = failed ] \
+   && grep -aq 'ROWYN-SMOKE negative:' "$serial" 2>/dev/null \
+   && grep -aqE "$SIGPOLICY_PATTERN" "$serial" 2>/dev/null; then
+    verdict="rejected"
+fi
+
 report "$verdict"
 
-if [ "$verdict" = ok ] || [ "$verdict" = boot-ok ]; then
-    if [ "$verdict" = ok ]; then
-        echo "[iso-smoke] the installer imported and installed the payload:"
-    else
-        echo "[iso-smoke] the live system booted and reached the smoke script (no install was run):"
-    fi
+success=0
+if [ "$verdict" = rejected ]; then
+    success=1
+elif [ "$EXPECT" = ok ] && { [ "$verdict" = ok ] || [ "$verdict" = boot-ok ]; }; then
+    success=1
+fi
+
+if [ "$success" = 1 ]; then
+    case "$verdict" in
+        rejected)
+            echo "[iso-smoke] the containers signature policy refused the install, as the negative control requires:"
+            ;;
+        ok)
+            echo "[iso-smoke] the installer imported and installed the payload:"
+            ;;
+        *)
+            echo "[iso-smoke] the live system booted and reached the smoke script (no install was run):"
+            ;;
+    esac
     grep -a 'ROWYN-SMOKE' "$serial" | tail -n 3
     exit 0
+fi
+
+if [ "$EXPECT" = sigpolicy ] && [ "$verdict" = ok ]; then
+    echo "::error::The negative control is broken: the install succeeded after the ISO's trusted update key was replaced, so the signature policy is not what refuses an untrusted source." >&2
 fi
 
 echo "[iso-smoke] the install did not complete (${verdict}); last serial output:" >&2
@@ -203,7 +256,11 @@ else
     echo "[iso-smoke] no serial log was produced; QEMU did not start" >&2
 fi
 
-if grep -aqE 'None of the signatures were accepted|signature verification failed|invalid signature when validating ASN\.1' "$serial" 2>/dev/null; then
+if [ "$EXPECT" = sigpolicy ] && [ "$verdict" = failed ]; then
+    echo "::error::The install failed, but not with the containers signature-policy rejection the negative control requires; see the serial output above." >&2
+fi
+
+if [ "$EXPECT" = ok ] && grep -aqE "$SIGPOLICY_PATTERN" "$serial" 2>/dev/null; then
     echo "::error::The ISO's installation source fails the live signature policy (see the serial output above): bootc enforces /etc/containers/policy.json, which trusts keys/update.pub, and the digest this ISO installs is not signed with that key. Check the promote job's install-source signing step and configure-live.sh's build-time check." >&2
 fi
 

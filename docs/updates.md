@@ -455,6 +455,11 @@ touches one of them without the others reintroduces the gap:
   same `bootc_install` operation against a scratch disk before the
   ISO is signed or published, so the check is the real import and
   not only a signature lookup.
+- Dispatching the ISO workflow with `negative_control` repeats that
+  boot with `build/iso-smoke-guest-negative.sh`, which swaps in a
+  throwaway public key at `/usr/share/rowyn/update.pub` and passes
+  only on the containers signature rejection. That is the half no
+  unit test covers: bootc itself refusing an untrusted source.
 - `test_install_source_carries_the_update_channel_signature` pins
   the promote step (source digest, update key, verification, and
   its place before the destination signing) and
