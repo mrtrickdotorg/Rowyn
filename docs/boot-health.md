@@ -23,7 +23,16 @@ checks:
 | --- | --- |
 | `identity` | `/usr/lib/os-release` still says `NAME="Rowyn"` and `ID=rowyn` |
 | `kernel-modules` | `/usr/lib/modules/$(uname -r)` exists and is not empty |
-| `desktop` | `graphical.target` and `display-manager.service` are both active within the grace period (90 s) |
+| `desktop` | `graphical.target` and `display-manager.service` are both active, and logind reports an active greeter or user Wayland/X11 session, all within the grace period (90 s) |
+
+The session requirement is the point of the check. A display-manager unit
+that is active says nothing about its greeter: SDDM stays up with no login
+screen when the greeter process dies (the 2026-12-03 failure), so a boot that
+only checked the unit counted as healthy while a TTY was the only way in. A
+`Class=greeter` session counts whatever its type, and a user session counts
+only when logind reports `Type=wayland` or `Type=x11`. A TTY login does not
+count, so keeping one open beside a dead greeter cannot mask it. If logind
+cannot be read at all, the check fails rather than guessing.
 
 Passing records the digest as **known good**. A known-good deployment is never
 judged again: a failure after that point is environmental, not the image, and
@@ -51,9 +60,11 @@ the machine stays put and says so.
 ## What it deliberately does not check
 
 Network, audio, Flatpak, printing, user services and `/etc` policy are out of
-scope. A user who stopped a service or unplugged a cable must not trigger a
-rollback: that failure would survive the rollback and could only create a
-reboot loop. The checks cover invariants the image owns.
+scope. The desktop check sees that a session exists, not that it is usable: a
+greeter or desktop that appears and then misbehaves is not judged here. A user
+who stopped a service or unplugged a cable must not trigger a rollback: that
+failure would survive the rollback and could only create a reboot loop. The
+checks cover invariants the image owns.
 
 If `bootc status` itself is unavailable or answers in an unknown shape, the
 boot is recorded as unjudged rather than unhealthy, for the same reason.

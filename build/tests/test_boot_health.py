@@ -42,7 +42,34 @@ if [ "$1" = "reboot" ]; then echo reboot >> "$REBOOT_LOG"; exit 0; fi
 exit 0
 """
 
+FAKE_LOGINCTL = '''#!/usr/bin/env python3
+import os, sys
+rows = []
+path = os.environ.get("LOGINCTL_SESSIONS")
+if path and os.path.exists(path):
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        rows.append(line.split("|"))
+args = sys.argv[1:]
+if args[:1] == ["list-sessions"]:
+    for row in rows:
+        print(row[0])
+    sys.exit(0)
+if args[:1] == ["show-session"] and len(args) > 1:
+    for row in rows:
+        if row[0] == args[1]:
+            print("Type=" + row[1])
+            print("Class=" + row[2])
+            print("Active=" + row[3])
+            sys.exit(0)
+    sys.exit(1)
+sys.exit(2)
+'''
+
 ACTIVE = "graphical.target,display-manager.service"
+GREETER_SESSION = "2|wayland|greeter|yes"
 
 
 def deployment(digest, version=None, timestamp=None, tag="stable"):
@@ -83,6 +110,9 @@ class Sandbox:
         (modules / "modules.dep").write_text("", encoding="utf-8")
         self.bootc = self._script("bootc", FAKE_BOOTC)
         self.systemctl = self._script("systemctl", FAKE_SYSTEMCTL)
+        self.loginctl = self._script("loginctl", FAKE_LOGINCTL)
+        self.sessions = self.dir / "sessions"
+        self.sessions.write_text(GREETER_SESSION + "\n", encoding="utf-8")
         text = HELPER.read_text(encoding="utf-8").replace(
             "os.geteuid() != 0", "False")
         self.helper = self.dir / "rowyn-boot-health"
@@ -96,12 +126,19 @@ class Sandbox:
         path.chmod(0o755)
         return path
 
+    def set_sessions(self, *rows):
+        """Logind sessions as `id|type|class|active`; none means a dead greeter."""
+        self.sessions.write_text("".join(row + "\n" for row in rows),
+                                 encoding="utf-8")
+
     def run(self, *args, active=None, rollback_rc=None, extra=None, stdin=None):
         env = dict(os.environ)
         env.update({
             "ROWYN_BOOT_HEALTH_DIR": str(self.state),
             "ROWYN_BOOTC": str(self.bootc),
             "ROWYN_SYSTEMCTL": str(self.systemctl),
+            "ROWYN_BOOT_HEALTH_LOGINCTL": str(self.loginctl),
+            "LOGINCTL_SESSIONS": str(self.sessions),
             "ROWYN_BOOT_HEALTH_OS_RELEASE": str(self.os_release),
             "ROWYN_BOOT_HEALTH_MODULES_DIR": str(self.dir / "modules"),
             "ROWYN_BOOT_HEALTH_KERNEL_RELEASE": "test-kernel",
@@ -170,6 +207,24 @@ class BootRecordingTests(unittest.TestCase):
         state = sb.load()
         self.assertNotIn(DIGEST, state["quarantined"])
         self.assertEqual(state["failures"][DIGEST], 2)
+        self.assertEqual(sb.rollbacks(), 0)
+        result = sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = sb.load()
+        self.assertEqual(state["quarantined"][DIGEST]["reason"], "unhealthy-boot")
+        self.assertEqual(sb.rollbacks(), 1)
+        self.assertTrue(sb.rebooted())
+
+    def test_manager_active_without_a_session_quarantines_the_image(self):
+        """A greeter that never appears must count as an unhealthy boot."""
+        sb = Sandbox(self)
+        sb.set_sessions()
+        for _ in range(2):
+            result = sb.run("boot")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        state = sb.load()
+        self.assertEqual(state["failures"][DIGEST], 2)
+        self.assertIn("no active greeter", state["last_boot"]["reason"])
         self.assertEqual(sb.rollbacks(), 0)
         result = sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -248,6 +303,54 @@ class CheckTests(unittest.TestCase):
         result = sb.run("check")
         checks = {c["name"]: c for c in json.loads(result.stdout)["checks"]}
         self.assertFalse(checks["identity"]["ok"])
+
+    def test_dead_greeter_fails_even_while_the_manager_unit_is_active(self):
+        sb = Sandbox(self)
+        self.assertEqual(sb.run("check").returncode, 0)
+        sb.set_sessions()
+        result = sb.run("check")
+        document = json.loads(result.stdout)
+        desktop = {c["name"]: c for c in document["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"])
+        self.assertIn("no active greeter", desktop["detail"])
+        self.assertFalse(document["healthy"])
+
+    def test_user_wayland_and_x11_sessions_satisfy_the_check(self):
+        for row in ("3|wayland|user|yes", "3|x11|user|yes"):
+            with self.subTest(session=row):
+                sb = Sandbox(self)
+                sb.set_sessions(row)
+                desktop = {c["name"]: c for c in
+                           json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+                self.assertTrue(desktop["ok"], desktop["detail"])
+
+    def test_greeter_session_counts_regardless_of_its_logind_type(self):
+        sb = Sandbox(self)
+        sb.set_sessions("2|unspecified|greeter|yes")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertTrue(desktop["ok"], desktop["detail"])
+
+    def test_tty_login_does_not_mask_a_dead_greeter(self):
+        sb = Sandbox(self)
+        sb.set_sessions("1|tty|user|yes")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"])
+        self.assertIn("no active greeter", desktop["detail"])
+
+    def test_inactive_and_unreadable_sessions_do_not_pass(self):
+        sb = Sandbox(self)
+        sb.set_sessions("2|wayland|greeter|no")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"])
+        missing = sb.dir / "absent-loginctl"
+        unreadable = {c["name"]: c for c in
+                      json.loads(sb.run("check", extra={
+                          "ROWYN_BOOT_HEALTH_LOGINCTL": str(missing)}).stdout)["checks"]}
+        self.assertFalse(unreadable["desktop"]["ok"])
+        self.assertIn("cannot list logind sessions", unreadable["desktop"]["detail"])
 
     def test_missing_kernel_tree_fails(self):
         sb = Sandbox(self)

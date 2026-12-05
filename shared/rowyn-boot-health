@@ -25,7 +25,10 @@ cooldown.
 
 Checks cover only invariants the image owns. They never fail because a user
 stopped a service, unplugged a cable, or edited /etc: such a failure would
-survive a rollback and could only create a reboot loop.
+survive a rollback and could only create a reboot loop. The desktop check
+does require a session on screen — a greeter or a user Wayland/X11 session —
+because an active display-manager unit says nothing about whether its greeter
+process is still alive.
 
 State lives in ``/var/lib/rowyn/boot-health.json`` (mode 0644: image digests,
 timestamps and reasons, never credentials) so the Hub and ``rowyn-report`` can
@@ -82,6 +85,8 @@ class Config:
         self.state_file = os.path.join(self.state_dir, "boot-health.json")
         self.bootc = os.environ.get("ROWYN_BOOTC", "/usr/bin/bootc")
         self.systemctl = os.environ.get("ROWYN_SYSTEMCTL", "/usr/bin/systemctl")
+        self.loginctl = os.environ.get("ROWYN_BOOT_HEALTH_LOGINCTL",
+                                        "/usr/bin/loginctl")
         self.os_release = os.environ.get("ROWYN_BOOT_HEALTH_OS_RELEASE",
                                          "/usr/lib/os-release")
         self.modules_dir = os.environ.get(
@@ -350,18 +355,76 @@ def check_kernel_modules(cfg: Config) -> tuple[bool, str]:
     return True, f"module tree for {cfg.kernel_release} is present"
 
 
+GRAPHICAL_SESSION_TYPES = ("wayland", "x11")
+MAX_SESSIONS = 64
+
+
+def _graphical_session(cfg: Config) -> tuple[bool, str]:
+    """An active greeter or user Wayland/X11 session, and how it looks.
+
+    ``display-manager.service`` only says the daemon is running: SDDM stays
+    active with no greeter on screen when its greeter process dies, which is
+    the failure this check exists for. A TTY login does not count, so it
+    cannot mask a dead greeter.
+    """
+    try:
+        listed = subprocess.run(
+            [cfg.loginctl, "list-sessions", "--no-legend", "--no-pager"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, f"cannot list logind sessions: {error}"
+    if listed.returncode != 0:
+        return False, "loginctl list-sessions failed"
+    sessions = []
+    for line in listed.stdout.splitlines():
+        fields = line.split()
+        if fields:
+            sessions.append(fields[0])
+    for session in sessions[:MAX_SESSIONS]:
+        try:
+            shown = subprocess.run(
+                [cfg.loginctl, "show-session", session,
+                 "-p", "Type", "-p", "Class", "-p", "Active"],
+                capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as error:
+            return False, f"cannot read logind session state: {error}"
+        if shown.returncode != 0:
+            continue
+        properties = {}
+        for line in shown.stdout.splitlines():
+            key, _, value = line.partition("=")
+            properties[key.strip()] = value.strip()
+        if properties.get("Active") != "yes":
+            continue
+        kind = properties.get("Type", "")
+        klass = properties.get("Class", "")
+        # A greeter is graphical by definition even when SDDM labels its
+        # session type differently; a user session counts only as Wayland/X11,
+        # which excludes a TTY login kept open beside a dead greeter.
+        if kind in GRAPHICAL_SESSION_TYPES or klass == "greeter":
+            return True, (f"active {klass or 'graphical'} session {session} "
+                          f"({kind or 'unknown'} type)")
+    return False, "no active greeter or graphical user session"
+
+
 def check_desktop(cfg: Config) -> tuple[bool, str]:
     """Wait a bounded time for the desktop, then judge it.
 
     This is the regression class that matters for an image-based desktop: a
-    build whose display manager or Plasma session cannot start.
+    build whose display manager or Plasma session cannot start. A running
+    display-manager unit is not enough; a session has to be on screen.
     """
     deadline = time.monotonic() + cfg.desktop_grace
     while True:
         graphical = _unit_active(cfg, "graphical.target")
         manager = _unit_active(cfg, "display-manager.service")
+        session = False
+        session_detail = "not inspected"
         if graphical and manager:
-            return True, "graphical.target and display-manager are active"
+            session, session_detail = _graphical_session(cfg)
+        if graphical and manager and session:
+            return True, ("graphical.target, display-manager and "
+                          + session_detail)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             missing = []
@@ -369,6 +432,8 @@ def check_desktop(cfg: Config) -> tuple[bool, str]:
                 missing.append("graphical.target")
             if not manager:
                 missing.append("display-manager")
+            if graphical and manager and not session:
+                missing.append(session_detail)
             return False, "not active: " + ", ".join(missing)
         time.sleep(min(2.0, remaining))
 
