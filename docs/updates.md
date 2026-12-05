@@ -185,6 +185,63 @@ The image smoke now asserts both plugin files and the
 shipped greeter config, so a greeter regression fails the
 build instead of a first install.
 
+### Why that fix did not reach the machine (2026-12-05)
+
+The Wayland greeter fix shipped in the image, but the machine
+that hit the bug kept booting to a dead screen after every
+restart. The file was correct in the image and stale on the
+machine, because of where it lives. `/etc` is the one tree an
+image update does not replace: bootc merges a new
+deployment's `/etc` into the running one and keeps local
+changes. The 12-03 diagnosis had edited
+`/etc/sddm.conf.d/20-rowyn-desktop.conf` on that machine, so
+its hand-written copy — `DisplayServer=wayland` with no
+`[Wayland]` section, which leaves SDDM falling back to the
+uninstalled `weston` — shadowed the corrected file in every
+image the machine booted. A fresh install would have been
+fine; that machine could never heal by updating.
+
+The greeter configuration is now delivered from the
+immutable side and re-materialized over the mutable one.
+`shared/installed-desktop-defaults.sh` writes
+`/usr/share/rowyn/sddm/20-rowyn-desktop.conf` (and the same
+content to `/etc` for a first boot), and an
+`sddm.service` drop-in runs `/usr/libexec/rowyn-greeter-config`
+as `ExecStartPre`. That helper restores the `/usr` copy
+whenever `/etc` differs and logs the repair, so a stale edit
+heals on the next boot instead of pinning the machine to a
+bad greeter forever; a matching file is not rewritten.
+`/etc/sddm.conf` still outranks every drop-in, so the helper
+reports a `DisplayServer`/`CompositorCommand` pin there
+rather than editing a file the image does not own. A
+deliberate local override belongs in a later drop-in such as
+`/etc/sddm.conf.d/60-local.conf`, which still wins.
+
+A machine stuck at a dead login screen today can be healed
+without waiting for the update, from its TTY:
+
+```bash
+sudo tee /etc/sddm.conf.d/20-rowyn-desktop.conf >/dev/null <<'EOF'
+[General]
+DisplayServer=wayland
+InputMethod=qtvirtualkeyboard
+GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard,QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+
+[Wayland]
+CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
+
+[Theme]
+Current=breeze
+ThemeDir=/usr/share/sddm/themes
+CursorTheme=Breeze
+EOF
+sudo systemctl restart sddm
+```
+
+The image smoke now also asserts the `/usr` copy, the
+helper, and the drop-in, so a config that only exists in
+`/etc` fails the build.
+
 ## What a typical update downloads
 
 A client downloads only the layers whose digests it has never

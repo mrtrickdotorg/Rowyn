@@ -571,7 +571,10 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
 # background cache activation paths.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     /ctx/shared/installed-desktop-defaults.sh --root / && \
-    /ctx/shared/installed-apps.sh --root /
+    /ctx/shared/installed-apps.sh --root / && \
+    install -Dm755 /ctx/shared/rowyn-greeter-config /usr/libexec/rowyn-greeter-config && \
+    install -Dm644 /ctx/shared/rowyn-greeter-config.conf \
+        /usr/lib/systemd/system/sddm.service.d/50-rowyn-greeter-config.conf
 
 # The rootfs normalizer deletes /var. Keep KDE defaults in /etc so they
 # survive stateless first boot.

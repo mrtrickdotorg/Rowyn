@@ -31,10 +31,15 @@ root_path() {
     fi
 }
 
-# The package is selected explicitly in Containerfile. This late /etc drop-in
-# overrides the vendor Budgie theme, QML import path, and display setup hook.
-install -d "$(root_path /etc/sddm.conf.d)"
-cat > "$(root_path /etc/sddm.conf.d/20-rowyn-desktop.conf)" <<'EOF'
+# The package is selected explicitly in Containerfile. This drop-in overrides
+# the vendor Budgie theme, QML import path, and display setup hook. The copy in
+# /usr is the authority: bootc merges /etc three ways on an image update and
+# keeps local edits, so a file edited on an installed machine shadows this one
+# forever. sddm.service re-installs it over /etc before every greeter start
+# (shared/rowyn-greeter-config). A deliberate local override belongs in a later
+# drop-in such as /etc/sddm.conf.d/60-local.conf.
+install -d "$(root_path /usr/share/rowyn/sddm)"
+cat > "$(root_path /usr/share/rowyn/sddm/20-rowyn-desktop.conf)" <<'EOF'
 [General]
 DisplayServer=wayland
 InputMethod=qtvirtualkeyboard
@@ -48,6 +53,10 @@ Current=breeze
 ThemeDir=/usr/share/sddm/themes
 CursorTheme=Breeze
 EOF
+chmod 0644 "$(root_path /usr/share/rowyn/sddm/20-rowyn-desktop.conf)"
+install -d "$(root_path /etc/sddm.conf.d)"
+install -m 0644 "$(root_path /usr/share/rowyn/sddm/20-rowyn-desktop.conf)" \
+    "$(root_path /etc/sddm.conf.d/20-rowyn-desktop.conf)"
 chmod 0644 "$(root_path /etc/sddm.conf.d/20-rowyn-desktop.conf)"
 
 # Ubuntu's Budgie payload installs these three independent activation paths.

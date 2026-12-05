@@ -1,0 +1,44 @@
+#!/bin/sh
+# Re-materialize the image's SDDM greeter configuration before SDDM reads it.
+#
+# /etc is the one tree an image update does not replace: bootc merges a new
+# deployment's /etc into the running one and keeps local changes. A greeter
+# drop-in edited on an installed machine therefore shadows the image's copy
+# forever. When the edit predates a greeter fix (the 2026-12-03 Wayland fix is
+# one), the machine boots to a dead screen after every update with a working
+# TTY, and no image can repair it. This helper makes the immutable copy in
+# /usr authoritative and logs the repair to `journalctl -u sddm`.
+#
+# Deliberate local overrides belong in a later drop-in (for example
+# /etc/sddm.conf.d/60-local.conf): SDDM reads /etc/sddm.conf.d/*.conf in name
+# order, so a later file still wins.
+set -eu
+
+source=${ROWYN_GREETER_CONFIG_SOURCE:-/usr/share/rowyn/sddm/20-rowyn-desktop.conf}
+target=${ROWYN_GREETER_CONFIG_TARGET:-/etc/sddm.conf.d/20-rowyn-desktop.conf}
+main=${ROWYN_GREETER_MAIN_CONFIG:-/etc/sddm.conf}
+
+log() {
+    printf 'rowyn-greeter-config: %s\n' "$*" >&2
+}
+
+if [ ! -f "$source" ]; then
+    log "missing image copy $source; leaving $target unchanged"
+    exit 0
+fi
+
+mkdir -p "$(dirname "$target")"
+if [ ! -f "$target" ] || ! cmp -s "$source" "$target"; then
+    temporary="$target.rowyn-new"
+    cp "$source" "$temporary"
+    chmod 0644 "$temporary"
+    mv -f "$temporary" "$target"
+    log "restored $target from $source"
+fi
+
+# /etc/sddm.conf outranks every drop-in. Report a pin there instead of editing
+# a file the image does not own; the journal line says why the greeter is
+# still not using the image's configuration.
+if [ -f "$main" ] && grep -Eq '^[[:space:]]*(DisplayServer|CompositorCommand)[[:space:]]*=' "$main"; then
+    log "$main pins DisplayServer or CompositorCommand and overrides $target; remove that key if the greeter still does not start"
+fi
