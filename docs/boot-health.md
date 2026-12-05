@@ -73,8 +73,22 @@ boot is recorded as unjudged rather than unhealthy, for the same reason.
 
 `/var/lib/rowyn/boot-health.json`, mode 0644, written atomically (temp file,
 fsync, rename, parent fsync) and only by root. It contains image digests,
-timestamps, failure counts and reasons — never credentials, hostnames or user
-data — so the Hub and `rowyn-report` can read it as an ordinary user.
+timestamps, failure counts and reasons — never credentials or hostnames — plus,
+on a session-only desktop failure, the logind snapshot described below, whose
+`list_sessions` table includes the account names logind reports. The Hub and
+`rowyn-report` read it as an ordinary user; a report is scrubbed locally and
+meant to be reviewed before sharing.
+
+When the `desktop` check fails only because no graphical session is visible,
+the record also carries what logind actually reported: the
+`loginctl list-sessions` table and each session's `class`, `type` and `active`
+value, including the sessions that did not qualify and any error that stopped
+logind from being read. It is stored under the desktop check's `logind` key in
+`last_boot.checks`, and copied into the quarantine record when that boot
+quarantines the image, which then outlives later boots — so
+`rowyn-boot-health status` explains a quarantine without reproducing it. The
+snapshot is bounded (16 sessions, 4 KiB of table) and is not recorded for a
+boot whose desktop check passed.
 
 A corrupt state file is preserved as `boot-health.json.corrupt` and logged; it
 is never silently reset.

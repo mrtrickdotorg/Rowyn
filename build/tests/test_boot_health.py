@@ -55,7 +55,7 @@ if path and os.path.exists(path):
 args = sys.argv[1:]
 if args[:1] == ["list-sessions"]:
     for row in rows:
-        print(row[0])
+        print(f"{row[0]} 1000 {row[2]} seat0 tty{row[0]}")
     sys.exit(0)
 if args[:1] == ["show-session"] and len(args) > 1:
     for row in rows:
@@ -218,20 +218,31 @@ class BootRecordingTests(unittest.TestCase):
     def test_manager_active_without_a_session_quarantines_the_image(self):
         """A greeter that never appears must count as an unhealthy boot."""
         sb = Sandbox(self)
-        sb.set_sessions()
+        # A TTY login is what a stuck machine has; it must not satisfy the
+        # check, and it is the evidence a later quarantine keeps.
+        sb.set_sessions("1|tty|user|yes")
         for _ in range(2):
             result = sb.run("boot")
             self.assertEqual(result.returncode, 0, result.stderr)
         state = sb.load()
         self.assertEqual(state["failures"][DIGEST], 2)
         self.assertIn("no active greeter", state["last_boot"]["reason"])
+        recorded = {c["name"]: c for c in state["last_boot"]["checks"]}["desktop"]
+        self.assertEqual(recorded["logind"]["sessions"][0]["class"], "user")
         self.assertEqual(sb.rollbacks(), 0)
         result = sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
         state = sb.load()
         self.assertEqual(state["quarantined"][DIGEST]["reason"], "unhealthy-boot")
+        quarantine = state["quarantined"][DIGEST]["logind"]
+        self.assertIn("1 1000 user seat0 tty1", quarantine["list_sessions"])
+        self.assertEqual(quarantine["sessions"][0]["type"], "tty")
         self.assertEqual(sb.rollbacks(), 1)
         self.assertTrue(sb.rebooted())
+
+        # The next boot sees the quarantine; the explanation must survive it.
+        sb.run("boot")
+        self.assertIn("logind", sb.load()["quarantined"][DIGEST])
 
     def test_rollback_is_attempted_once_even_after_reboot(self):
         sb = Sandbox(self, active="")
@@ -351,6 +362,36 @@ class CheckTests(unittest.TestCase):
                           "ROWYN_BOOT_HEALTH_LOGINCTL": str(missing)}).stdout)["checks"]}
         self.assertFalse(unreadable["desktop"]["ok"])
         self.assertIn("cannot list logind sessions", unreadable["desktop"]["detail"])
+        self.assertIn("cannot list logind sessions",
+                      unreadable["desktop"]["logind"]["error"])
+
+    def test_a_failed_session_check_records_what_logind_reported(self):
+        sb = Sandbox(self)
+        sb.set_sessions("1|tty|user|yes", "5|wayland|user|no")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"])
+        evidence = desktop["logind"]
+        self.assertIn("1 1000 user seat0 tty1", evidence["list_sessions"])
+        self.assertEqual(evidence["sessions"], [
+            {"id": "1", "type": "tty", "class": "user", "active": "yes"},
+            {"id": "5", "type": "wayland", "class": "user", "active": "no"},
+        ])
+
+    def test_a_passing_session_check_records_no_snapshot(self):
+        sb = Sandbox(self)
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertTrue(desktop["ok"])
+        self.assertNotIn("logind", desktop)
+
+    def test_the_recorded_snapshot_is_bounded(self):
+        sb = Sandbox(self)
+        sb.set_sessions(*[f"{n}|tty|user|yes" for n in range(1, 21)])
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"])
+        self.assertEqual(len(desktop["logind"]["sessions"]), 16)
 
     def test_missing_kernel_tree_fails(self):
         sb = Sandbox(self)

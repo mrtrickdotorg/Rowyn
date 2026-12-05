@@ -357,57 +357,96 @@ def check_kernel_modules(cfg: Config) -> tuple[bool, str]:
 
 GRAPHICAL_SESSION_TYPES = ("wayland", "x11")
 MAX_SESSIONS = 64
+LOGIND_EVIDENCE_SESSIONS = 16
+LOGIND_EVIDENCE_CHARS = 4096
 
 
-def _graphical_session(cfg: Config) -> tuple[bool, str]:
-    """An active greeter or user Wayland/X11 session, and how it looks.
+def _bounded_logind(evidence: dict) -> dict:
+    """Cap one boot's logind snapshot so the state file stays small."""
+    bounded: dict = {"sessions": []}
+    sessions = evidence.get("sessions")
+    if isinstance(sessions, list):
+        for record in sessions[:LOGIND_EVIDENCE_SESSIONS]:
+            if isinstance(record, dict):
+                bounded["sessions"].append(
+                    {key: str(value)[:120] for key, value in record.items()})
+    table = evidence.get("list_sessions")
+    if isinstance(table, str) and table:
+        bounded["list_sessions"] = table[:LOGIND_EVIDENCE_CHARS]
+    error = evidence.get("error")
+    if isinstance(error, str) and error:
+        bounded["error"] = error[:500]
+    return bounded
+
+
+def _graphical_session(cfg: Config) -> tuple[bool, str, dict]:
+    """An active greeter or user Wayland/X11 session, and what logind said.
 
     ``display-manager.service`` only says the daemon is running: SDDM stays
     active with no greeter on screen when its greeter process dies, which is
     the failure this check exists for. A TTY login does not count, so it
     cannot mask a dead greeter.
+
+    The third value is the evidence for the record: the list-sessions table
+    and every session's type, class and active value, including the sessions
+    that did not satisfy the check.
     """
+    evidence: dict = {"sessions": []}
     try:
         listed = subprocess.run(
             [cfg.loginctl, "list-sessions", "--no-legend", "--no-pager"],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as error:
-        return False, f"cannot list logind sessions: {error}"
+        message = f"cannot list logind sessions: {error}"
+        evidence["error"] = message
+        return False, message, evidence
     if listed.returncode != 0:
-        return False, "loginctl list-sessions failed"
+        evidence["error"] = f"loginctl list-sessions exited {listed.returncode}"
+        return False, "loginctl list-sessions failed", evidence
+    table = listed.stdout.strip()
+    if table:
+        evidence["list_sessions"] = table
     sessions = []
     for line in listed.stdout.splitlines():
         fields = line.split()
         if fields:
             sessions.append(fields[0])
     for session in sessions[:MAX_SESSIONS]:
+        record = {"id": session}
         try:
             shown = subprocess.run(
                 [cfg.loginctl, "show-session", session,
                  "-p", "Type", "-p", "Class", "-p", "Active"],
                 capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
-            return False, f"cannot read logind session state: {error}"
+            record["error"] = str(error)
+            evidence["sessions"].append(record)
+            message = f"cannot read logind session state: {error}"
+            return False, message, evidence
         if shown.returncode != 0:
+            record["error"] = f"show-session exited {shown.returncode}"
+            evidence["sessions"].append(record)
             continue
         properties = {}
         for line in shown.stdout.splitlines():
             key, _, value = line.partition("=")
             properties[key.strip()] = value.strip()
-        if properties.get("Active") != "yes":
+        record["type"] = properties.get("Type", "")
+        record["class"] = properties.get("Class", "")
+        record["active"] = properties.get("Active", "")
+        evidence["sessions"].append(record)
+        if record["active"] != "yes":
             continue
-        kind = properties.get("Type", "")
-        klass = properties.get("Class", "")
         # A greeter is graphical by definition even when SDDM labels its
         # session type differently; a user session counts only as Wayland/X11,
         # which excludes a TTY login kept open beside a dead greeter.
-        if kind in GRAPHICAL_SESSION_TYPES or klass == "greeter":
-            return True, (f"active {klass or 'graphical'} session {session} "
-                          f"({kind or 'unknown'} type)")
-    return False, "no active greeter or graphical user session"
+        if record["type"] in GRAPHICAL_SESSION_TYPES or record["class"] == "greeter":
+            return True, (f"active {record['class'] or 'graphical'} session "
+                          f"{session} ({record['type'] or 'unknown'} type)"), evidence
+    return False, "no active greeter or graphical user session", evidence
 
 
-def check_desktop(cfg: Config) -> tuple[bool, str]:
+def check_desktop(cfg: Config) -> tuple[bool, str] | tuple[bool, str, dict]:
     """Wait a bounded time for the desktop, then judge it.
 
     This is the regression class that matters for an image-based desktop: a
@@ -420,8 +459,9 @@ def check_desktop(cfg: Config) -> tuple[bool, str]:
         manager = _unit_active(cfg, "display-manager.service")
         session = False
         session_detail = "not inspected"
+        session_evidence = None
         if graphical and manager:
-            session, session_detail = _graphical_session(cfg)
+            session, session_detail, session_evidence = _graphical_session(cfg)
         if graphical and manager and session:
             return True, ("graphical.target, display-manager and "
                           + session_detail)
@@ -433,7 +473,10 @@ def check_desktop(cfg: Config) -> tuple[bool, str]:
             if not manager:
                 missing.append("display-manager")
             if graphical and manager and not session:
-                missing.append(session_detail)
+                # The failure is the session alone; keep the logind evidence
+                # so a later quarantine can be explained without the boot.
+                return (False, "not active: " + session_detail,
+                        _bounded_logind(session_evidence))
             return False, "not active: " + ", ".join(missing)
         time.sleep(min(2.0, remaining))
 
@@ -443,19 +486,30 @@ def run_checks(cfg: Config) -> list[dict]:
     for name, function in (("identity", check_identity),
                            ("kernel-modules", check_kernel_modules),
                            ("desktop", check_desktop)):
-        ok, detail = function(cfg)
-        checks.append({"name": name, "ok": ok, "detail": detail})
+        outcome = function(cfg)
+        check = {"name": name, "ok": outcome[0], "detail": outcome[1]}
+        # Only the desktop check attaches evidence today; it is recorded only
+        # for the boot it explains, never for a passing one.
+        if len(outcome) > 2 and outcome[2] is not None:
+            check["logind"] = outcome[2]
+        checks.append(check)
     return checks
 
 
-def quarantine(state: dict, digest: str, reason: str, detail: str) -> None:
+def quarantine(state: dict, digest: str, reason: str, detail: str,
+               logind: dict | None = None) -> None:
     if reason not in QUARANTINE_REASONS:
         raise ValueError(f"unsupported quarantine reason: {reason}")
-    state["quarantined"][digest] = {
+    record = {
         "quarantined_at": iso(utc_now()),
         "reason": reason,
         "detail": detail[:500],
     }
+    # The quarantine record outlives later boots; keep the logind snapshot
+    # that explains a failed desktop check with it.
+    if logind is not None:
+        record["logind"] = logind
+    state["quarantined"][digest] = record
 
 
 def request_reboot(cfg: Config) -> None:
@@ -577,7 +631,9 @@ def cmd_boot(cfg: Config) -> int:
         record_last_boot(state, digest, False, detail, checks)
         log(f"boot {count} of {FAILURE_THRESHOLD} failed its checks: {detail}")
         if count >= FAILURE_THRESHOLD:
-            quarantine(state, digest, "unhealthy-boot", detail)
+            logind = next((check.get("logind") for check in failed
+                           if check.get("logind") is not None), None)
+            quarantine(state, digest, "unhealthy-boot", detail, logind=logind)
             save_state(cfg, state)
             log(f"quarantined {digest} after {count} unhealthy boots")
             attempt_recovery(cfg, state, digest, status)
