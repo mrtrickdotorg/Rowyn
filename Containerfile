@@ -113,8 +113,10 @@ RUN cargo build --release --locked && \
 FROM base AS system
 ARG ROWYN_SOURCE_REVISION=unknown
 ARG ROWYN_IMAGE_VERSION=0.1
+ARG ROWYN_DEPLOYMENT_VERSION=0
 LABEL org.opencontainers.image.source="https://github.com/mrtrickdotorg/Rowyn"
 LABEL org.opencontainers.image.revision="${ROWYN_SOURCE_REVISION}"
+LABEL org.opencontainers.image.version="${ROWYN_DEPLOYMENT_VERSION}"
 RUN --mount=type=bind,from=builder,source=/output.tar,target=/tmp/rowyn-output.tar \
     tar --numeric-owner --xattrs --acls -xpf /tmp/rowyn-output.tar -C /
 

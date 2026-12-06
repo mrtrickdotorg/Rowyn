@@ -85,6 +85,11 @@ class PreinstallDeclaration(unittest.TestCase):
         self.assertIn("After=network-online.target", unit)
         self.assertIn("WantedBy=multi-user.target", unit)
 
+    def test_unit_retries_after_a_transient_network_failure(self):
+        unit = UNIT.read_text(encoding="utf-8")
+        self.assertIn("Restart=on-failure", unit)
+        self.assertRegex(unit, r"(?m)^RestartSec=[1-9][0-9]*s$")
+
     def test_containerfile_and_workflow_wire_it(self):
         containerfile = CONTAINERFILE.read_text(encoding="utf-8")
         self.assertIn("/usr/share/flatpak/preinstall.d/rowyn-brave.preinstall", containerfile)

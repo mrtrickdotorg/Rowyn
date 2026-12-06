@@ -419,7 +419,13 @@ jobs:
           # shellcheck disable=SC2086
           input_revision="$(git log -1 --format=%H -- ${ROWYN_IMAGE_INPUT_PATHSPEC})"
           [[ "${input_revision}" =~ ^[0-9a-f]{40}$ ]]
+          # A monotonic, reproducible input-generation number gives bootc a
+          # deployment version to compare. Unlike the fixed layer/image epoch,
+          # this advances only when the input-scoped revision advances.
+          input_generation="$(git rev-list --count "${input_revision}")"
+          [[ "${input_generation}" =~ ^[0-9]+$ ]]
           echo "input_revision=${input_revision}" >> "${GITHUB_OUTPUT}"
+          echo "input_generation=${input_generation}" >> "${GITHUB_OUTPUT}"
           # The mount digest Buildah records in each RUN step's
           # image history hashes the mounted ctx tree including
           # file mtimes, and a fresh checkout's mtimes are the
@@ -440,6 +446,7 @@ jobs:
             --rewrite-timestamp \
             --source-date-epoch "${source_date_epoch}" \
             --build-arg "ROWYN_SOURCE_REVISION=${input_revision}" \
+            --build-arg "ROWYN_DEPLOYMENT_VERSION=${input_generation}" \
             -t rowyn:ci .
           # The smoke checks below drive the image with the runner's
           # Podman 4.9. Both tools share the rootful containers storage
@@ -454,8 +461,12 @@ jobs:
           sudo podman run --rm rowyn:ci cat /usr/lib/os-release
           expected_revision="${{ steps.build_image.outputs.input_revision }}"
           [[ "${expected_revision}" =~ ^[0-9a-f]{40}$ ]]
+          expected_generation="${{ steps.build_image.outputs.input_generation }}"
+          [[ "${expected_generation}" =~ ^[0-9]+$ ]]
           image_revision=$(sudo podman run --rm --entrypoint /usr/bin/python3 rowyn:ci -c 'import json; print(json.load(open("/usr/share/rowyn/build-info.json"))["source_revision"])')
+          image_version="$(sudo podman image inspect rowyn:ci --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')"
           test "${image_revision}" = "${expected_revision}"
+          test "${image_version}" = "${expected_generation}"
           sudo podman run --rm --entrypoint /bin/sh rowyn:ci -euxc '
             grep -Fqx "NAME=\"Rowyn\"" /usr/lib/os-release
             grep -Fqx "ID=rowyn" /usr/lib/os-release

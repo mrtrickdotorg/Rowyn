@@ -68,7 +68,10 @@ iso.with_suffix('.json').write_text(json.dumps(dict(
     target_image=os.environ['INSTALL_TARGET_IMAGE'], source_digest=os.environ['IMAGE_DIGEST'],
     installer_source_commit=os.environ['UPSTREAM_INSTALLER_COMMIT'],
     ubuntu_live_image=os.environ['UBUNTU_LIVE_IMAGE'], live_os='ubuntu', build_os='ubuntu',
-    firmware='x86_64 UEFI; Secure Boot disabled', supported_modes=['wipe-plaintext'],
+    firmware='x86_64 UEFI; Secure Boot disabled',
+    supported_modes=['wipe-plaintext'],
+    enabled_modes=['wipe-plaintext','resize-ntfs-plaintext'],
+    experimental_modes=['resize-ntfs-plaintext'],
     signing_identity='https://github.com/mrtrickdotorg/Rowyn/.github/workflows/build.yml@refs/heads/main',
 ), indent=2) + '\n')
 PY

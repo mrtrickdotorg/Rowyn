@@ -277,6 +277,9 @@ esac
             skopeo = temp_path / "skopeo"
             skopeo.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             skopeo.chmod(0o755)
+            boot_health = temp_path / "rowyn-boot-health"
+            boot_health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            boot_health.chmod(0o755)
             text = SAFE_UPGRADE.read_text(encoding="utf-8")
             text = text.replace("if (( EUID != 0 )); then", "if false; then")
             text = text.replace("/usr/bin/bootc", str(bootc))
@@ -285,7 +288,8 @@ esac
             text = text.replace("/usr/libexec/rowyn-finalize-staged", str(finalize))
             script = temp_path / "rowyn-safe-upgrade"
             script.write_text(text, encoding="utf-8")
-            env = dict(os.environ, BOOTED_IMAGE_REF=booted_image_ref)
+            env = dict(os.environ, BOOTED_IMAGE_REF=booted_image_ref,
+                       ROWYN_BOOT_HEALTH=str(boot_health))
             return subprocess.run(["bash", str(script)], capture_output=True,
                                   text=True, timeout=60, env=env)
 
@@ -375,6 +379,9 @@ printf '%s' "$TARGET_IMAGE_DIGEST"
             finalize = temp_path / "finalize"
             finalize.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             finalize.chmod(0o755)
+            boot_health = temp_path / "rowyn-boot-health"
+            boot_health.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            boot_health.chmod(0o755)
             calls = temp_path / "bootc-calls"
             policy = temp_path / "update-policy.conf"
             policy.write_text(policy_text, encoding="utf-8")
@@ -394,6 +401,7 @@ printf '%s' "$TARGET_IMAGE_DIGEST"
                        TARGET_IMAGE_DIGEST=target_digest,
                        SKOPEO_COUNTER=str(temp_path / "skopeo-counter"),
                        BOOTC_CALLS=str(calls),
+                       ROWYN_BOOT_HEALTH=str(boot_health),
                        ROWYN_POLICY_ETC=str(policy),
                        ROWYN_POLICY_DEFAULT=str(temp_path / "absent-default"))
             if switch_fails:

@@ -119,7 +119,9 @@ Ubuntu's `casper(7)` manual and the Ubuntu Community Help `LiveCDCustomization` 
 
 ### Installation scope
 
-The enabled path is x86-64 UEFI, Secure Boot disabled, whole-disk Btrfs, without encryption. BIOS/CSM, Secure Boot/MOK enrollment, manual partitioning, Windows/NTFS resize, partition replacement, free-space installation, and TPM encryption are disabled. The daemon rejects unsupported paths as well as the UI, including the separate manual-disk mutation API.
+The installer exposes two plaintext Btrfs modes on x86-64 UEFI with Secure Boot disabled: whole-disk wipe and the guided `resize_ntfs` Windows-preserving install-alongside path. The NTFS-resize path is experimental: source tests cover its UI and Prepare gates, but it has not passed a full end-to-end Windows installation qualification. Back up first and test only on a disposable VM. BIOS/CSM, Secure Boot/MOK enrollment, arbitrary manual partitioning, partition replacement, free-space installation, and TPM encryption remain disabled; the daemon rejects unsupported paths as well as the UI, including the separate manual-disk mutation API.
+
+In the ISO's `.json` sidecar, `supported_modes` lists modes qualified for stable support; `enabled_modes` lists modes offered by the installer UI; and `experimental_modes` is the subset enabled in the UI but not yet fully qualified. Thus `resize-ntfs-plaintext` appears in the latter two lists, not `supported_modes`.
 
 Recorded acceptance for ISO run `40594582203` covered installation to a disposable UEFI VM disk, disk-only desktop boot, networking, Flatpak apps, rootless Ubuntu containers, the read-only OS, and persistence across reboot. That result applies to that tested artifact. Cross-version bootc upgrade and rollback qualification remains outstanding, and VM testing does not establish physical-hardware compatibility.
 

@@ -38,9 +38,9 @@ Bootc also provides upgrade and rollback mechanisms. Each staged image is checke
 > [!IMPORTANT]
 > Rowyn is a development preview. Installation and reboot persistence have passed UEFI virtual-machine testing, but hardware coverage is still limited. Start with a virtual machine and a disposable disk.
 
-The current installer supports **x86-64 UEFI with Secure Boot disabled**, using an **unencrypted, whole-disk Btrfs installation**. It needs an internet connection to download the signed system image.
+The installer runs on **x86-64 UEFI with Secure Boot disabled** and needs an internet connection to download the signed system image. It exposes two unencrypted Btrfs modes: erase the selected disk, or shrink a supported Windows NTFS partition and install alongside it. The Windows-preserving path is experimental and has not yet passed full end-to-end qualification; back up first and use a disposable VM.
 
-**Installation erases the selected disk.** Dual boot, manual partitioning, disk encryption, BIOS/CSM boot, and Secure Boot are not supported by the current installer.
+**Wipe mode erases the selected disk.** The alongside mode modifies the Windows partition to make room for Rowyn. Arbitrary dual boot layouts, manual partitioning, disk encryption, BIOS/CSM boot, and Secure Boot are not supported.
 
 1. Open a successful run in [Installer builds](https://github.com/mrtrickdotorg/Rowyn/actions/workflows/installer-iso.yml).
 2. Download and extract its `rowyn-custom-installer-iso-…` artifact. GitHub may require you to sign in; artifacts expire after seven days.

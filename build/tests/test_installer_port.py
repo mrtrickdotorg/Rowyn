@@ -123,6 +123,18 @@ class InstallerAlongsideQualificationTests(unittest.TestCase):
             "This installer erases the disk you select and installs Rowyn on it.",
             script)
 
+    def test_user_docs_and_iso_metadata_match_the_enabled_install_modes(self):
+        readme = (ROOT / "README.md").read_text()
+        building = (ROOT / "docs/building.md").read_text()
+        iso_builder = (ROOT / "build/custom-installer-iso.sh").read_text()
+        self.assertIn("Arbitrary dual boot layouts", readme)
+        self.assertNotIn("Windows/NTFS resize are disabled", building)
+        self.assertIn("install-alongside path", building)
+        self.assertIn("enabled_modes=['wipe-plaintext','resize-ntfs-plaintext']", iso_builder)
+        self.assertIn("experimental_modes=['resize-ntfs-plaintext']", iso_builder)
+        self.assertIn("`supported_modes` lists modes qualified for stable support; `enabled_modes`", building)
+        self.assertIn("`experimental_modes` is the subset enabled in the UI", building)
+
     def test_port_script_repoints_moved_ubuntu_runtime_tools(self):
         # Ubuntu 26.10 (stonking) packaging moved ntfsfix and the btrfs
         # CLI from /usr/sbin to /usr/bin, and 27.04 (tenacious) keeps

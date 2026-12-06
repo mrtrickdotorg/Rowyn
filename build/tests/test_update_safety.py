@@ -159,6 +159,9 @@ class Sandbox:
         skopeo = self.dir / "skopeo"
         skopeo.write_text("#!/bin/sh\nexit 1\n")
         skopeo.chmod(0o755)
+        boot_health = self.dir / "rowyn-boot-health"
+        boot_health.write_text("#!/bin/sh\nexit 0\n")
+        boot_health.chmod(0o755)
         text = SAFE_UPGRADE.read_text()
         text = text.replace("if (( EUID != 0 )); then", "if false; then")
         text = text.replace("/usr/bin/bootc", str(bootc))
@@ -187,6 +190,7 @@ class Sandbox:
         e["ROWYN_METERED_STATE_FILE"] = str(self.dir / "metered-deferred-since")
         e["BOOTC_CALLS"] = str(self.calls)
         e["BOOTED_IMAGE_REF"] = "ghcr.io/kyth-os/rowyn:stable"
+        e["ROWYN_BOOT_HEALTH"] = str(self.dir / "rowyn-boot-health")
         for k in ("ROWYN_UPDATE_AUTO", "ROWYN_ALLOW_BATTERY", "ROWYN_ALLOW_METERED"):
             e.pop(k, None)
         if auto:

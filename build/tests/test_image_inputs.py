@@ -148,6 +148,15 @@ class InputScopedRevisionTests(unittest.TestCase):
         self.assertNotIn(
             '--build-arg "ROWYN_SOURCE_REVISION=${GITHUB_SHA}"', text)
 
+    def test_bootc_version_increases_with_image_input_history(self):
+        workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+        containerfile = (ROOT / "Containerfile").read_text(encoding="utf-8")
+        self.assertIn('input_generation="$(git rev-list --count "${input_revision}")"', workflow)
+        self.assertIn('--build-arg "ROWYN_DEPLOYMENT_VERSION=${input_generation}"', workflow)
+        self.assertIn('LABEL org.opencontainers.image.version="${ROWYN_DEPLOYMENT_VERSION}"', containerfile)
+        self.assertIn('expected_generation="${{ steps.build_image.outputs.input_generation }}"', workflow)
+        self.assertIn('test "${image_version}" = "${expected_generation}"', workflow)
+
     def test_build_job_fetches_full_history(self):
         workflow = load_workflow()
         steps = workflow["jobs"]["build"]["steps"]
