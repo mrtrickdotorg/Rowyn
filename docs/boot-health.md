@@ -189,7 +189,7 @@ image update.
 Check it with `passwd -S sddm` (`L` is correct) and `chage -l sddm`
 (`Password expires : never`). To repair a running machine without an update:
 
-    sudo chage -d "$(date +%F)" -m 0 -M -1 -I -1 -E -1 sddm
+    sudo chage -d "$(date +%F)" -M -1 -I -1 -E -1 sddm
     sudo systemctl restart sddm
 
 ## Limits

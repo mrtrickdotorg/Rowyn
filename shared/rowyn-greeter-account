@@ -51,11 +51,24 @@ if [ "$state" != "L" ]; then
 fi
 
 if [ "$expires" != "never" ] || [ "$state" != "L" ]; then
-    if chage -d "$(date +%Y-%m-%d)" -m 0 -M -1 -I -1 -E -1 "$user" 2>/dev/null; then
-        log "normalised $user: locked, password never expires (was: ${expires:-unknown})"
-    else
-        log "could not normalise $user's expiry; the greeter may still fail"
-    fi
+    today=$(date +%Y-%m-%d)
+    attempt=1
+    while :; do
+        # Capture stderr: a failure here is the difference between a login
+        # screen and a black VT, and the boot-time shadow lock (sysusers,
+        # other account tooling) is the usual reason it does not stick.
+        if output=$(chage -d "$today" -M -1 -I -1 -E -1 "$user" 2>&1); then
+            log "normalised $user: locked, password never expires (was: ${expires:-unknown})"
+            break
+        fi
+        if [ "$attempt" -ge 3 ]; then
+            log "could not normalise $user's expiry after $attempt attempts: ${output:-no output}"
+            log "the greeter will keep failing PAM until the shadow entry is repairable"
+            break
+        fi
+        attempt=$((attempt + 1))
+        sleep 1
+    done
 fi
 
 exit 0

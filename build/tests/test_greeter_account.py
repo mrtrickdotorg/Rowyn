@@ -42,6 +42,11 @@ exit 0
 """,
     "chage": """#!/bin/sh
 echo "chage $*" >> "$FAKE_CALLS"
+for arg in "$@"; do
+    # The image's shadow-utils no longer ships -m/--mindays; passing it makes
+    # the real chage print usage and exit 2, which silently broke the repair.
+    [ "$arg" = "-m" ] && { echo "Usage: chage [options] LOGIN" >&2; exit 2; }
+done
 if [ "${1:-}" = -l ]; then
     printf 'Last password change                                    : Jan 01, 1970\\n'
     printf 'Password expires                                        : %s\\n' "$FAKE_EXPIRES"
@@ -121,13 +126,25 @@ class GreeterAccountTests(unittest.TestCase):
         self.assertIn("nothing to normalise", result.stderr)
         self.assertNotIn("chage -d", self.called())
 
+    def test_repair_avoids_chage_flags_this_image_rejects(self):
+        # shadow-utils here dropped -m/--mindays: chage prints usage and exits 2,
+        # the expiry is never written, and the greeter keeps failing PAM.
+        text = HELPER.read_text(encoding="utf-8")
+        self.assertNotIn("-m 0", text)
+        self.assertNotIn("--mindays", text)
+        result = self.run_helper(state="NP", expires="Jan 01, 1970")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("normalised sddm", result.stderr)
+        self.assertNotIn("Usage:", self.called())
+
     def test_a_failing_chage_is_reported_but_never_fails_the_unit(self):
         (self.bin / "chage").write_text(
             "#!/bin/sh\necho \"$@\" >> \"$FAKE_CALLS\"\n"
             "[ \"${1:-}\" = -l ] && exit 0\nexit 1\n", encoding="utf-8")
         result = self.run_helper(state="NP", expires="Jan 01, 1970")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("may still fail", result.stderr)
+        self.assertIn("could not normalise", result.stderr)
+        self.assertIn("will keep failing PAM", result.stderr)
 
 
 class GreeterAccountWiringTests(unittest.TestCase):
