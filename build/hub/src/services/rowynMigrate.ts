@@ -24,3 +24,15 @@ export async function rowynMigrateImport(
   nativeOnly();
   return invoke<ImportReport>('rowyn_migrate_import', { mountpoint, profile, categories });
 }
+
+/** Start Menu shortcut names only — never shortcut targets. */
+export async function rowynMigrateApps(mountpoint: string): Promise<string[]> {
+  nativeOnly();
+  return invoke<string[]>('rowyn_migrate_apps', { mountpoint });
+}
+
+/** Save the review summary to Downloads (fixed name, never overwritten). */
+export async function rowynMigrateSummary(summary: string): Promise<string> {
+  nativeOnly();
+  return invoke<string>('rowyn_migrate_summary', { summary });
+}

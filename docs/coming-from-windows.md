@@ -70,11 +70,14 @@ converts use them:
 
 Two distinctions converts get tripped by:
 
-- **Sync is not import.** Rowyn's MoveIn page copies your Windows
-  profile *once* — documents, pictures, browser bookmarks — into
-  "From Windows" in your Home folder. Nothing keeps it in step
-  afterwards. If a file lives in OneDrive and you edit it in both
-  places, use one of the rclone routes, not repeated imports.
+- **Sync is not import.** The Hub's **MoveIn** page is a one-time,
+  four-step import: it copies your Windows profile — documents, pictures,
+  music, browser bookmarks, wallpaper, Sticky Notes, the fonts you installed
+  yourself, and staged game saves — into "From Windows" (and
+  `~/.local/share/rowyn/move-in/game-saves` for saves) and lists the programs
+  you had with their Rowyn equivalents. Nothing keeps it in step afterwards.
+  If a file lives in OneDrive and you edit it in both places, use one of the
+  rclone routes, not repeated imports.
 - **A mount is not a copy.** With `rclone mount`, closing the laptop
   lid offline means the files are not there. With `bisync`, they are —
   at the cost of the disk space, exactly like choosing "Always keep on

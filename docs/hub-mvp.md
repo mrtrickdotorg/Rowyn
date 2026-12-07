@@ -174,6 +174,51 @@ sandbox escape. Mimalloc is experimental and opt-in per game; no custom
 kernels, sched-ext, telemetry, Guardian, generic argv or privilege bridge is
 introduced.
 
+## Move In (`/windows-move-in`)
+
+A four-step guide: **Prepare**, **Bring your files**, **Set up Rowyn**,
+**Review**. It follows the manifest's single `MoveIn` section anchor
+(`hub-section-move-in`) like every other Rowyn destination.
+
+The Windows side is read-only evidence throughout. The scan parses `lsblk`
+for NTFS partitions, an unmounted candidate is mounted through `udisksctl`
+with the `ro` option, and the importer opens sources read-only and never
+writes, deletes or renames anything under the mount. Imports never overwrite
+an existing destination file: a collision is a reported skip.
+
+Categories are a fixed set the bridge accepts by name — documents,
+pictures, desktop, downloads, music, videos, browser bookmarks, wallpaper,
+Sticky Notes, user fonts, and game saves — grouped in the page as *Your
+files*, *Browsers and personal bits*, and *Games*. Two destinations are
+deliberately not the obvious ones:
+
+- **Game saves** are staged in
+  `~/.local/share/rowyn/move-in/game-saves/<profile>` (from `Saved Games`
+  and `Documents/My Games`), never merged into a live save directory, so a
+  Steam or cloud-save copy is not overwritten. Saves that exist only under
+  `AppData` are not imported; the page and guide point at Ludusavi.
+- **Fonts** go to `~/.local/share/fonts/From Windows` and the font cache is
+  refreshed with a bounded `fc-cache`. Windows' own licensed fonts are not
+  copied.
+
+Sticky Notes is copied as a notebook file (`plum.sqlite`, or the older
+`StickyNotes.snt`) into `Documents/From Windows/Sticky Notes` — evidence for
+the user, and the page says no Linux app opens it.
+
+**Set up Rowyn** reads only `.lnk` *file names* from the two Start Menu trees
+(depth and count bounded, at most 200), never shortcut targets, and matches
+them against a small curated Windows→Rowyn table. A match means "you had
+something with this name": nothing is installed from it, and every row links
+to the destination that does (Work, Play or Apps). The same step routes
+OneDrive, Google Drive, network shares and printers to the surfaces that
+already own them.
+
+**Review** repeats the per-category report, names what was *not* moved
+(programs, passwords, cookies, mail stores, drivers, AppData), and can save
+the summary to Downloads through `rowyn_migrate_summary` — a fixed name,
+`0600`, `O_NOFOLLOW`, create-new, nothing overwritten, the same discipline as
+the Diagnostics export.
+
 ## Work (`/work`)
 
 Work is its own destination directly after Play, so printing, office documents

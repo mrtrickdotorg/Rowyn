@@ -95,6 +95,130 @@ fn chrome_bookmarks_convert_to_importable_html() {
 }
 
 #[test]
+fn imported_categories_cover_media_and_new_personal_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = windows_tree(temp.path());
+    let profile = root.join("Users").join("Pat");
+    fs::create_dir_all(profile.join("Music/Albums")).unwrap();
+    fs::write(profile.join("Music/Albums/song.flac"), b"fLaC").unwrap();
+    fs::create_dir_all(profile.join("Videos")).unwrap();
+    fs::write(profile.join("Videos/clip.mp4"), b"mp4").unwrap();
+    let home = temp.path().join("home");
+    let data = temp.path().join("data");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    let report = run_import_with(
+        &root,
+        "Pat",
+        &["music".into(), "videos".into()],
+        &home,
+        &data,
+    )
+    .unwrap();
+    assert_eq!(report.categories[0].copied_files, 1);
+    assert_eq!(report.categories[1].copied_files, 1);
+    assert!(home.join("Music/From Windows/Albums/song.flac").exists());
+    assert!(home.join("Videos/From Windows/clip.mp4").exists());
+}
+
+#[test]
+fn sticky_notes_and_user_fonts_are_copied_as_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = windows_tree(temp.path());
+    let profile = root.join("Users").join("Pat");
+    let state = profile.join(
+        "AppData/Local/Packages/Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe/LocalState",
+    );
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("plum.sqlite"), b"SQLite format 3").unwrap();
+    let fonts = profile.join("AppData/Local/Microsoft/Windows/Fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    fs::write(fonts.join("MyFont.ttf"), b"font").unwrap();
+    fs::write(fonts.join("notes.txt"), b"not a font").unwrap();
+    let home = temp.path().join("home");
+    let data = temp.path().join("data");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    let report = run_import_with(
+        &root,
+        "Pat",
+        &["stickynotes".into(), "fonts".into()],
+        &home,
+        &data,
+    )
+    .unwrap();
+    assert_eq!(report.categories[0].copied_files, 1);
+    assert!(home
+        .join("Documents/From Windows/Sticky Notes/plum.sqlite")
+        .exists());
+    assert_eq!(report.categories[1].copied_files, 1);
+    assert!(data.join("fonts/From Windows/MyFont.ttf").exists());
+    assert!(!data.join("fonts/From Windows/notes.txt").exists());
+}
+
+#[test]
+fn game_saves_are_staged_not_merged_and_appdata_saves_are_not_imported() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = windows_tree(temp.path());
+    let profile = root.join("Users").join("Pat");
+    fs::create_dir_all(profile.join("Saved Games/My Game")).unwrap();
+    fs::write(profile.join("Saved Games/My Game/slot1.sav"), b"save").unwrap();
+    fs::create_dir_all(profile.join("Documents/My Games/Other/Profile")).unwrap();
+    fs::write(profile.join("Documents/My Games/Other/Profile/p.sav"), b"p").unwrap();
+    fs::create_dir_all(profile.join("AppData/Roaming/Publisher/Game/Saves")).unwrap();
+    fs::write(
+        profile.join("AppData/Roaming/Publisher/Game/Saves/x.sav"),
+        b"x",
+    )
+    .unwrap();
+    let home = temp.path().join("home");
+    let data = temp.path().join("data");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    let report =
+        run_import_with(&root, "Pat", &["gamesaves".into()], &home, &data).unwrap();
+    assert_eq!(report.categories[0].copied_files, 2);
+    let staged = data.join("rowyn/move-in/game-saves/Pat");
+    assert!(staged.join("Saved Games/My Game/slot1.sav").exists());
+    assert!(staged.join("My Games/Other/Profile/p.sav").exists());
+    assert!(!staged.join("AppData").exists());
+    assert!(!home.join(".local/share").join("Publisher").exists());
+}
+
+#[test]
+fn start_menu_names_are_shortcut_stems_only_and_bounded() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = windows_tree(temp.path());
+    let programs = root.join("ProgramData/Microsoft/Windows/Start Menu/Programs");
+    fs::create_dir_all(programs.join("Vendor")).unwrap();
+    fs::write(programs.join("Word.lnk"), b"shortcut").unwrap();
+    fs::write(programs.join("Vendor/Editor.lnk"), b"shortcut").unwrap();
+    fs::write(programs.join("notes.txt"), b"not a shortcut").unwrap();
+    let names = start_menu_names(&root);
+    assert!(names.contains(&"Word".to_string()));
+    assert!(names.contains(&"Editor".to_string()));
+    assert!(!names.contains(&"notes".to_string()));
+    for name in &names {
+        assert!(!name.ends_with(".lnk"));
+    }
+}
+
+#[test]
+fn summary_save_refuses_to_overwrite_and_is_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let downloads = temp.path().join("Downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let message = save_summary(&downloads, "Move In summary\n").unwrap();
+    assert!(message.starts_with("Saved rowyn-move-in-"));
+    let mut entries = fs::read_dir(&downloads).unwrap().flatten();
+    let file = entries.next().expect("summary file").path();
+    assert_eq!(fs::read(&file).unwrap(), b"Move In summary\n");
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(save_summary(&temp.path().join("missing"), "x").is_err());
+}
+
+#[test]
 fn bookmarks_and_wallpaper_import_from_fixture_tree() {
     let temp = tempfile::tempdir().unwrap();
     let root = windows_tree(temp.path());

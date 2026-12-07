@@ -9,16 +9,22 @@
 //! overwrite an existing destination file — a collision is a reported
 //! skip, not a silent replacement.
 use serde::Serialize;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rowyn_shared::system::process::run_bounded_command;
+use tauri::Manager;
 
 const MAX_FILES_PER_IMPORT: usize = 20_000;
 const MAX_BYTES_PER_IMPORT: u64 = 20 * 1024 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FAILURE_REASONS: usize = 20;
+const MAX_APP_NAMES: usize = 200;
+const MAX_SUMMARY_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct WindowsInstall {
@@ -188,7 +194,19 @@ fn file_categories() -> Vec<(&'static str, &'static str, &'static str)> {
         ("pictures", "Pictures", "Pictures"),
         ("desktop", "Desktop", "Desktop"),
         ("downloads", "Downloads", "Downloads"),
+        ("music", "Music", "Music"),
+        ("videos", "Videos", "Videos"),
     ]
+}
+
+/// `$XDG_DATA_HOME` when it is an absolute path, else `~/.local/share`.
+fn xdg_data_dir(home: &Path) -> PathBuf {
+    if let Ok(value) = std::env::var("XDG_DATA_HOME") {
+        if value.starts_with('/') {
+            return PathBuf::from(value);
+        }
+    }
+    home.join(".local").join("share")
 }
 
 fn xdg_dir(home: &Path, name: &str) -> PathBuf {
@@ -197,6 +215,8 @@ fn xdg_dir(home: &Path, name: &str) -> PathBuf {
         "Pictures" => "XDG_PICTURES_DIR",
         "Desktop" => "XDG_DESKTOP_DIR",
         "Downloads" => "XDG_DOWNLOAD_DIR",
+        "Music" => "XDG_MUSIC_DIR",
+        "Videos" => "XDG_VIDEOS_DIR",
         _ => "",
     };
     if !variable.is_empty() {
@@ -443,11 +463,142 @@ fn import_wallpaper(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
     }
 }
 
+/// Sticky Notes keeps its notebook in a SQLite file (or the older `.snt`
+/// file). It is copied as evidence only — no Linux app imports it, and the
+/// page says so rather than implying the notes appear in an app.
+fn import_sticky_notes(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
+    let destination = home.join("Documents").join("From Windows").join("Sticky Notes");
+    let candidates = [
+        (
+            "plum.sqlite",
+            profile_root.join(
+                "AppData/Local/Packages/Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe/LocalState/plum.sqlite",
+            ),
+        ),
+        (
+            "StickyNotes.snt",
+            profile_root.join("AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt"),
+        ),
+    ];
+    let mut found = false;
+    for (name, source) in candidates {
+        if !source.is_file() {
+            continue;
+        }
+        found = true;
+        if let Err(error) = fs::create_dir_all(&destination) {
+            stats.fail(format!("could not create {}: {error}", destination.display()));
+            return;
+        }
+        copy_one(&source, &destination.join(name), stats);
+    }
+    if !found {
+        stats.skipped += 1;
+        if stats.reasons.len() < MAX_FAILURE_REASONS {
+            stats.reasons.push("no Sticky Notes notebook found for this profile".into());
+        }
+    }
+}
+
+/// Fonts a Windows user installed themselves (not the system fonts that
+/// ship with Windows, which are licensed to Windows). The destination is
+/// the per-user font directory, refreshed with `fc-cache` afterwards.
+const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "ttc", "otc"];
+
+fn import_fonts(profile_root: &Path, data_dir: &Path, stats: &mut CopyStats) {
+    let destination = data_dir.join("fonts").join("From Windows");
+    let mut found = false;
+    for relative in [
+        "AppData/Local/Microsoft/Windows/Fonts",
+        "AppData/Roaming/Microsoft/Windows/Fonts",
+    ] {
+        let source = profile_root.join(relative);
+        let entries = match fs::read_dir(&source) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !FONT_EXTENSIONS.contains(&extension.as_str()) {
+                continue;
+            }
+            found = true;
+            if let Err(error) = fs::create_dir_all(&destination) {
+                stats.fail(format!("could not create {}: {error}", destination.display()));
+                return;
+            }
+            copy_one(&path, &destination.join(entry.file_name()), stats);
+        }
+    }
+    if !found {
+        stats.skipped += 1;
+        if stats.reasons.len() < MAX_FAILURE_REASONS {
+            stats.reasons.push("no per-user font files found for this profile".into());
+        }
+        return;
+    }
+    if stats.copied_files > 0 {
+        let mut command = Command::new("/usr/bin/fc-cache");
+        command.arg("-f").arg(&destination).stdin(Stdio::null());
+        let _ = run_bounded_command(command, Duration::from_secs(60));
+    }
+}
+
+/// Game saves are staged, never merged into a live save directory: the
+/// same title on Steam and on Windows would otherwise collide, and GOG/
+/// cloud-save clients own those directories. `Saved Games` is Windows'
+/// official save location; `Documents/My Games` is the other common one.
+/// Everything else lives in `AppData`, which this tool deliberately does
+/// not import — the page points at Ludusavi for those.
+fn import_game_saves(profile_root: &Path, data_dir: &Path, profile: &str, stats: &mut CopyStats) {
+    let destination = data_dir
+        .join("rowyn")
+        .join("move-in")
+        .join("game-saves")
+        .join(profile);
+    let sources = [
+        ("Saved Games", profile_root.join("Saved Games")),
+        ("My Games", profile_root.join("Documents").join("My Games")),
+    ];
+    let mut found = false;
+    for (name, source) in sources {
+        if !source.is_dir() {
+            continue;
+        }
+        found = true;
+        copy_tree(&source, &destination.join(name), stats);
+    }
+    if !found {
+        stats.skipped += 1;
+        if stats.reasons.len() < MAX_FAILURE_REASONS {
+            stats.reasons.push("no Saved Games or Documents/My Games folder for this profile".into());
+        }
+    }
+}
+
 fn run_import(
     mountpoint: &Path,
     profile: &str,
     categories: &[String],
     home: &Path,
+) -> Result<ImportReport, String> {
+    run_import_with(mountpoint, profile, categories, home, &xdg_data_dir(home))
+}
+
+fn run_import_with(
+    mountpoint: &Path,
+    profile: &str,
+    categories: &[String],
+    home: &Path,
+    data_dir: &Path,
 ) -> Result<ImportReport, String> {
     let profiles = windows_profiles(mountpoint)
         .ok_or("That mount no longer looks like a Windows installation.")?;
@@ -460,7 +611,10 @@ fn run_import(
         return Err("Invalid profile name.".into());
     }
     let profile_root = mountpoint.join("Users").join(profile);
-    let allowed: Vec<&str> = vec!["documents", "pictures", "desktop", "downloads", "bookmarks", "wallpaper"];
+    let allowed: Vec<&str> = vec![
+        "documents", "pictures", "desktop", "downloads", "music", "videos",
+        "bookmarks", "wallpaper", "stickynotes", "fonts", "gamesaves",
+    ];
     let mut reports = Vec::new();
     let mut totals = (0usize, 0usize, 0usize);
     for category in categories {
@@ -471,6 +625,9 @@ fn run_import(
         match category.as_str() {
             "bookmarks" => import_bookmarks(&profile_root, home, &mut stats),
             "wallpaper" => import_wallpaper(&profile_root, home, &mut stats),
+            "stickynotes" => import_sticky_notes(&profile_root, home, &mut stats),
+            "fonts" => import_fonts(&profile_root, data_dir, &mut stats),
+            "gamesaves" => import_game_saves(&profile_root, data_dir, profile, &mut stats),
             key => {
                 let (_, windows_dir, xdg_name) = file_categories()
                     .into_iter()
@@ -532,6 +689,138 @@ pub(crate) async fn rowyn_migrate_import(
     })
     .await
     .map_err(|_| "Import worker failed".to_string())?
+}
+
+/// Collect program names from the Start Menu of a Windows installation.
+///
+/// Only the `.lnk` file *names* are read (never their targets), depth is
+/// bounded, and the list is capped. This is a memory aid for the "set up
+/// Rowyn" step: the page maps the names it recognises to Linux
+/// alternatives. A shortcut name is not proof the program still exists.
+fn start_menu_names(mountpoint: &Path) -> Vec<String> {
+    fn walk(directory: &Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 4 || out.len() >= MAX_APP_NAMES {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= MAX_APP_NAMES {
+                return;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .map(|value| value.eq_ignore_ascii_case("lnk"))
+                    .unwrap_or(false)
+            {
+                if let Some(name) = path.file_stem().and_then(|value| value.to_str()) {
+                    let name = name.trim();
+                    if !name.is_empty() {
+                        out.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let mut names = Vec::new();
+    walk(
+        &mountpoint.join("ProgramData/Microsoft/Windows/Start Menu/Programs"),
+        0,
+        &mut names,
+    );
+    for profile in windows_profiles(mountpoint).unwrap_or_default() {
+        walk(
+            &mountpoint
+                .join("Users")
+                .join(profile)
+                .join("AppData/Roaming/Microsoft/Windows/Start Menu/Programs"),
+            0,
+            &mut names,
+        );
+    }
+    names.sort_by_key(|name| name.to_ascii_lowercase());
+    names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+    names.truncate(MAX_APP_NAMES);
+    names
+}
+
+#[tauri::command]
+pub(crate) async fn rowyn_migrate_apps(mountpoint: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let installs = scan_installs()?;
+        let known = installs
+            .iter()
+            .any(|install| install.mountpoint.as_deref() == Some(mountpoint.as_str()) && install.mounted);
+        if !known {
+            return Err("That Windows installation is not currently mounted.".into());
+        }
+        Ok(start_menu_names(Path::new(&mountpoint)))
+    })
+    .await
+    .map_err(|_| "Start Menu scan worker failed".to_string())?
+}
+
+/// Save the user's own review text to Downloads. Same discipline as the
+/// Diagnostics export: a fixed name, `0600`, `O_NOFOLLOW`, create-new, and
+/// nothing overwritten.
+#[tauri::command]
+pub(crate) async fn rowyn_migrate_summary(
+    app: tauri::AppHandle,
+    summary: String,
+) -> Result<String, String> {
+    if summary.len() > MAX_SUMMARY_BYTES {
+        return Err("Summary exceeds size limit.".into());
+    }
+    let directory = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Downloads directory unavailable")?;
+    tauri::async_runtime::spawn_blocking(move || save_summary(&directory, &summary))
+        .await
+        .map_err(|_| "Summary worker failed".to_string())?
+}
+
+fn save_summary(directory: &Path, summary: &str) -> Result<String, String> {
+    if summary.len() > MAX_SUMMARY_BYTES {
+        return Err("Summary exceeds size limit.".into());
+    }
+    if !directory.is_dir() {
+        return Err("Downloads directory does not exist; nothing saved.".into());
+    }
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let name = format!("rowyn-move-in-{timestamp}.txt");
+    let path = directory.join(&name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|_| "Could not create the summary; nothing overwritten.")?;
+    if file
+        .write_all(summary.as_bytes())
+        .and_then(|_| file.sync_all())
+        .is_err()
+    {
+        let _ = fs::remove_file(&path);
+        return Err("Could not finish saving the summary.".into());
+    }
+    Ok(format!("Saved {name} in Downloads."))
 }
 
 #[cfg(test)]

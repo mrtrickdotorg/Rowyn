@@ -99,6 +99,19 @@
 .rowyn-home-status-grid a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rowyn-home-status-grid > .dashboard-card[data-state="unavailable"] { border-color: rgba(239,182,90,.3); }
 
+/* Move In: a four-step guide. The step rail is a list of buttons, so it is
+   keyboard-reachable and states the current step with aria-current. */
+.rowyn-move-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; margin: 8px 0 20px; padding: 0; }
+.rowyn-move-step { display: grid; gap: 4px; min-width: 0; padding: 12px 14px; border: 1px solid var(--hairline, rgba(255,255,255,.1)); border-radius: 14px; background: rgba(255,255,255,.02); color: var(--text, #f1f3f7); text-align: left; cursor: pointer; }
+.rowyn-move-step strong { font-size: .86rem; letter-spacing: -.01em; }
+.rowyn-move-step span { color: var(--text-muted, #a7adb9); font-size: .74rem; line-height: 1.45; }
+.rowyn-move-step.is-current { border-color: var(--accent-tint-border, rgba(77,141,255,.5)); background: var(--accent-tint-bg, rgba(77,141,255,.12)); }
+.rowyn-move-body { display: grid; gap: 12px; }
+.rowyn-move-body ul { margin: 0; padding-left: 20px; line-height: 1.6; }
+.rowyn-move-group { min-width: 0; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--hairline, rgba(255,255,255,.08)); border-radius: 14px; }
+.rowyn-move-group legend { padding: 0 6px; }
+.rowyn-move-group label { margin: 10px 0; }
+
 /* First-run checklist closes the page: it is optional, so it does not open it. */
 .rowyn-home .setup-checklist { padding: 18px 20px; border: 1px solid var(--hairline, rgba(255,255,255,.1)); border-radius: 16px; background: var(--card-gradient, linear-gradient(145deg,#23272f,#1c1f26)); box-shadow: var(--shadow-card); }
 .rowyn-home .setup-checklist header { align-items: flex-start; gap: 16px; }

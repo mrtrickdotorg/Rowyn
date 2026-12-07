@@ -1046,7 +1046,7 @@ def apply_rowyn_move_in(root):
     manifest["destinations"].append({
         "key": "MoveIn", "route": "/windows-move-in", "sections": [{
             "key": "MoveIn", "title": "Move in from Windows",
-            "description": "Detect a Windows installation and import documents, pictures, bookmarks and wallpaper — read-only on the Windows side."}]})
+            "description": "Guided Windows move-in: check the drive, choose files (documents, pictures, music, bookmarks, wallpaper, Sticky Notes, fonts, staged game saves), match programs, review what came over — read-only on the Windows side."}]})
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     app = web / "src/App.tsx"
     text = replace_once(app.read_text(), 'const Apps = lazy(',
@@ -1077,7 +1077,9 @@ def apply_rowyn_move_in(root):
         anchor
         + "            commands::rowyn_migrate::rowyn_migrate_scan,\n"
         + "            commands::rowyn_migrate::rowyn_migrate_mount,\n"
-        + "            commands::rowyn_migrate::rowyn_migrate_import,\n",
+        + "            commands::rowyn_migrate::rowyn_migrate_import,\n"
+        + "            commands::rowyn_migrate::rowyn_migrate_apps,\n"
+        + "            commands::rowyn_migrate::rowyn_migrate_summary,\n",
         1))
 
 

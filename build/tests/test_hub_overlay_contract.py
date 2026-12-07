@@ -31,6 +31,7 @@ SECTION_ANCHORS = {
     },
     "src/pages/Backups.tsx": {"Backups": "hub-section-backups"},
     "src/pages/RowynDevelopment.tsx": {"Development": "hub-section-development"},
+    "src/pages/RowynMoveIn.tsx": {"MoveIn": "hub-section-move-in"},
 }
 ROUTES_WITH_SECTIONS = (
     "src/pages/RowynPlay.tsx",
@@ -38,6 +39,7 @@ ROUTES_WITH_SECTIONS = (
     "src/pages/RowynDiagnostics.tsx",
     "src/pages/Backups.tsx",
     "src/pages/RowynDevelopment.tsx",
+    "src/pages/RowynMoveIn.tsx",
 )
 
 KCM_PACKAGES = ("bluedevil", "kscreen", "powerdevil", "plasma-nm", "plasma-pa",
@@ -209,6 +211,52 @@ class ContainerToolResolution(unittest.TestCase):
         for name, text in (("readiness", readiness), ("storage", care)):
             self.assertNotIn('\"/usr/bin/podman\"', text, f"{name} must not pin the package path")
             self.assertNotIn('\"/usr/bin/distrobox\"', text, f"{name} must not pin the package path")
+
+
+class MoveInWiring(unittest.TestCase):
+    """The Windows move-in flow keeps its read-only boundary and wiring.
+
+    Every step reads the Windows side as evidence: the mount is `ro`, the
+    importer never opens a destination inside the mount, and game saves are
+    staged rather than merged into a live save directory. The Start Menu
+    scan reads shortcut names only.
+    """
+
+    BRIDGE = "src-tauri/src/commands/rowyn_migrate.rs"
+
+    def test_bridge_mounts_read_only_and_registers_every_command(self):
+        bridge = (HUB / self.BRIDGE).read_text(encoding="utf-8")
+        for token in ("udisksctl", '"-o", "ro"', "rowyn_migrate_apps",
+                      "rowyn_migrate_summary", "MAX_APP_NAMES", "O_NOFOLLOW"):
+            self.assertIn(token, bridge)
+        for forbidden in ("sudo", "pkexec", "fs::remove_dir_all", "mount -o rw"):
+            self.assertNotIn(forbidden, bridge)
+        port = PORT.read_text(encoding="utf-8")
+        for command in ("rowyn_migrate_scan", "rowyn_migrate_mount",
+                        "rowyn_migrate_import", "rowyn_migrate_apps",
+                        "rowyn_migrate_summary"):
+            self.assertIn(f"commands::rowyn_migrate::{command}", port)
+
+    def test_game_saves_are_staged_and_fonts_and_notes_are_named(self):
+        bridge = (HUB / self.BRIDGE).read_text(encoding="utf-8")
+        self.assertIn('join("game-saves")', bridge)
+        self.assertIn('join("Saved Games")', bridge)
+        self.assertIn('join("My Games")', bridge)
+        self.assertIn('join("fonts").join("From Windows")', bridge)
+        self.assertIn("plum.sqlite", bridge)
+        # Nothing imports the whole of AppData.
+        self.assertNotIn('join("AppData").join("Roaming")', bridge)
+
+    def test_page_is_a_four_step_guide_with_one_anchor(self):
+        page = (HUB / "src/pages/RowynMoveIn.tsx").read_text(encoding="utf-8")
+        self.assertEqual(page.count('id="hub-section-move-in"'), 1)
+        self.assertIn("MOVE_IN_STEPS", page)
+        self.assertIn("aria-current", page)
+        self.assertIn("matchWindowsApps", page)
+        self.assertIn("buildMoveInSummary", page)
+        model = (HUB / "src/services/rowynMigrateModel.ts").read_text(encoding="utf-8")
+        for step in ("prepare", "data", "setup", "review"):
+            self.assertIn(f"key: '{step}'", model)
 
 
 class HubTestJob(unittest.TestCase):
