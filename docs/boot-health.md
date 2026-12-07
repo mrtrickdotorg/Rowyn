@@ -162,6 +162,36 @@ so if the deployment still boots it is rolled back like any other bad image.
 Versions are compared when both are dotted numbers, otherwise image build
 timestamps; an unorderable pair is allowed rather than blocking an update.
 
+## The greeter account (black screen, working TTY)
+
+A black screen with a working TTY is not always a compositor or GPU failure.
+On an image built with `systemd-sysusers`, the `sddm` account can carry a
+shadow record whose last-change date is 0 — "password never set". `pam_unix`
+reads that as an *expired* password and enforces the change even for the
+greeter, so the greeter's PAM account phase fails:
+
+    pam_unix(sddm-greeter:account): expired password for user sddm (root enforced)
+    Greeter stopped. SDDM::Auth::HELPER_AUTH_ERROR
+
+SDDM then stops the greeter and leaves VT 1 blank. Two things make this look
+like separate bugs: the login screen never appears, and after a suspend the
+machine restores the *display-manager* VT — that same blank one — so waking
+looks like "the screen never comes back".
+
+`rowyn-greeter-account` (an `ExecStartPre=-` on `sddm.service`, after the
+configuration restore) normalises the record before every start: password
+locked, never expiring, account not expired. A deliberately set password on
+the greeter account is reported and left alone. The Containerfile also runs
+the helper at build time so a fresh image is correct before first boot; the
+drop-in repairs machines already installed, where `/etc/shadow` survives an
+image update.
+
+Check it with `passwd -S sddm` (`L` is correct) and `chage -l sddm`
+(`Password expires : never`). To repair a running machine without an update:
+
+    sudo chage -d "$(date +%F)" -m 0 -M -1 -I -1 -E -1 sddm
+    sudo systemctl restart sddm
+
 ## Limits
 
 This is a first-boot gate, not a full qualification harness. It cannot see a

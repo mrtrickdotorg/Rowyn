@@ -576,7 +576,11 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     /ctx/shared/installed-apps.sh --root / && \
     install -Dm755 /ctx/shared/rowyn-greeter-config /usr/libexec/rowyn-greeter-config && \
     install -Dm644 /ctx/shared/rowyn-greeter-config.conf \
-        /usr/lib/systemd/system/sddm.service.d/50-rowyn-greeter-config.conf
+        /usr/lib/systemd/system/sddm.service.d/50-rowyn-greeter-config.conf && \
+    install -Dm755 /ctx/shared/rowyn-greeter-account /usr/libexec/rowyn-greeter-account && \
+    install -Dm644 /ctx/shared/rowyn-greeter-account.conf \
+        /usr/lib/systemd/system/sddm.service.d/51-rowyn-greeter-account.conf && \
+    ROWYN_GREETER_USER=sddm /usr/libexec/rowyn-greeter-account
 
 # The rootfs normalizer deletes /var. Keep KDE defaults in /etc so they
 # survive stateless first boot.

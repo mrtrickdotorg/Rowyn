@@ -1,0 +1,61 @@
+#!/bin/sh
+# Keep the SDDM greeter account able to pass PAM's account phase.
+#
+# systemd-sysusers creates `sddm` with a shadow record whose last-change
+# date is 0 ("password never set"). pam_unix reads that as an *expired*
+# password and enforces the change even for the greeter, so sddm-helper
+# fails the sddm-greeter PAM stack:
+#
+#   pam_unix(sddm-greeter:account): expired password for user sddm (root enforced)
+#   Error from greeter session: "You are required to change your password immediately…"
+#   Greeter stopped. SDDM::Auth::HELPER_AUTH_ERROR
+#
+# SDDM then stops the greeter and the machine boots to a black VT 1 with no
+# login screen; the same dead VT is what logind restores on resume from
+# suspend, which looks like "the screen never comes back".
+#
+# This normalises the record before every SDDM start: password locked (the
+# greeter never logs in with it), never expiring, account not expired.
+# A deliberately set password on the greeter account is left alone and
+# reported, so an admin's choice is never silently undone.
+#
+# Everything here is idempotent, writes only /etc/shadow, and never fails
+# the unit: SDDM must still start if the repair cannot be applied.
+set -eu
+
+user=${ROWYN_GREETER_USER:-sddm}
+
+log() {
+    printf 'rowyn-greeter-account: %s\n' "$*" >&2
+}
+
+if ! getent passwd "$user" >/dev/null 2>&1; then
+    log "no $user account yet; nothing to normalise"
+    exit 0
+fi
+
+state=$(passwd -S "$user" 2>/dev/null | awk '{print $2}')
+case "$state" in
+    P)
+        log "$user has a password set; leaving the account alone"
+        exit 0
+        ;;
+esac
+
+expires=$(chage -l "$user" 2>/dev/null | sed -n 's/^Password expires[[:space:]]*:[[:space:]]*//p')
+
+if [ "$state" != "L" ]; then
+    if ! passwd -l "$user" >/dev/null 2>&1; then
+        log "could not lock $user; continuing with the expiry repair"
+    fi
+fi
+
+if [ "$expires" != "never" ] || [ "$state" != "L" ]; then
+    if chage -d "$(date +%Y-%m-%d)" -m 0 -M -1 -I -1 -E -1 "$user" 2>/dev/null; then
+        log "normalised $user: locked, password never expires (was: ${expires:-unknown})"
+    else
+        log "could not normalise $user's expiry; the greeter may still fail"
+    fi
+fi
+
+exit 0
