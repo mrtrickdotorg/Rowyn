@@ -668,6 +668,9 @@ jobs:
             grep -Fqx "ExecStartPre=-/usr/libexec/rowyn-greeter-account" /usr/lib/systemd/system/sddm.service.d/51-rowyn-greeter-account.conf
             passwd -S sddm | grep -Eq "^sddm L "
             ! chage -l sddm | grep -qE "^Password expires +: [0-9]"
+            test -s /usr/lib/tmpfiles.d/rowyn-sessions.conf
+            grep -Fqx "f /run/utmp 0664 root utmp -" /usr/lib/tmpfiles.d/rowyn-sessions.conf
+            grep -Fqx "f /var/log/wtmp 0664 root utmp -" /usr/lib/tmpfiles.d/rowyn-sessions.conf
             test -e /etc/systemd/system/graphical.target.wants/power-profiles-daemon.service
             test -s /usr/lib/systemd/zram-generator.conf
             grep -Fqx "zram-size = min(ram / 2, 8192)" /usr/lib/systemd/zram-generator.conf
