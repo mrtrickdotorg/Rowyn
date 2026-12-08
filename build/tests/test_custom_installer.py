@@ -861,9 +861,13 @@ class InstalledPayloadDesktopTests(unittest.TestCase):
                 config,
             )
             self.assertIn(
-                "GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard,QT_WAYLAND_SHELL_INTEGRATION=layer-shell",
+                "GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell",
                 config,
             )
+            # The on-screen keyboard must stay off: forcing QT_IM_MODULE in the
+            # greeter environment makes it open and lose focus in a loop.
+            self.assertNotIn("QT_IM_MODULE", config)
+            self.assertIn("InputMethod=\n", config)
             self.assertNotIn("DisplayServer=x11", config)
             self.assertNotIn("[X11]", config)
             self.assertNotIn("DisplayCommand=", config)

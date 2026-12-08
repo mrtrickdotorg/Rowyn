@@ -38,12 +38,20 @@ root_path() {
 # forever. sddm.service re-installs it over /etc before every greeter start
 # (shared/rowyn-greeter-config). A deliberate local override belongs in a later
 # drop-in such as /etc/sddm.conf.d/60-local.conf.
+#
+# InputMethod is set empty on purpose. SDDM's default is qtvirtualkeyboard,
+# and forcing QT_IM_MODULE=qtvirtualkeyboard in GreeterEnvironment as well
+# makes the greeter's on-screen keyboard open and lose focus in a loop: it
+# flickers in front of the password field on a machine that has a physical
+# keyboard. A device that needs the on-screen keyboard can put
+# `InputMethod=qtvirtualkeyboard` (and the matching QT_IM_MODULE) in a later
+# drop-in, where SDDM's per-key merge lets it win.
 install -d "$(root_path /usr/share/rowyn/sddm)"
 cat > "$(root_path /usr/share/rowyn/sddm/20-rowyn-desktop.conf)" <<'EOF'
 [General]
 DisplayServer=wayland
-InputMethod=qtvirtualkeyboard
-GreeterEnvironment=QT_IM_MODULE=qtvirtualkeyboard,QT_WAYLAND_SHELL_INTEGRATION=layer-shell
+InputMethod=
+GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell
 
 [Wayland]
 CompositorCommand=kwin_wayland --drm --no-lockscreen --no-global-shortcuts --locale1
