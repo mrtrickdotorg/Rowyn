@@ -1,0 +1,65 @@
+#!/bin/sh
+# Give interactive users read access to the boot journal.
+#
+# Ubuntu's journal files are root:systemd-journal, readable by the adm group;
+# an account in neither group sees only its own session's messages. Rowyn's
+# installer creates the first user with sudo/video/render/audio only, so
+# `journalctl` — and rowyn-report's "Journal errors" section — silently shows
+# almost nothing, including the display-manager and kernel errors a broken
+# boot is made of. This adds interactive users to adm and systemd-journal (the
+# groups Ubuntu's own first-user setup grants) and to lpadmin, which the Hub's
+# Work page needs to manage print queues.
+#
+# Membership applies to the next login, is idempotent, and never fails the
+# boot: a machine that cannot update /etc/group must still start.
+set -eu
+
+passwd_file=${ROWYN_PASSWD_FILE:-/etc/passwd}
+log() {
+    printf 'rowyn-journal-access: %s\n' "$*" >&2
+}
+
+wanted=""
+for group in adm systemd-journal lpadmin; do
+    if getent group "$group" >/dev/null 2>&1; then
+        wanted="$wanted $group"
+    fi
+done
+if [ -z "$wanted" ]; then
+    log "none of adm, systemd-journal or lpadmin exist; nothing to do"
+    exit 0
+fi
+
+while IFS=: read -r name _password uid _gid _gecos _home shell; do
+    case "${uid:-}" in
+        ''|*[!0-9]*) continue ;;
+    esac
+    # Interactive accounts only: the superuser and system accounts are skipped,
+    # as is nobody (65534).
+    [ "$uid" -ge 1000 ] || continue
+    [ "$uid" -lt 65534 ] || continue
+    case "${shell:-}" in
+        */nologin|*/false|*/sync) continue ;;
+    esac
+
+    current=$(id -nG "$name" 2>/dev/null || true)
+    missing=""
+    # Word splitting on spaces is intended: `id -nG` prints a space-separated
+    # list, and `wanted` was built the same way.
+    for group in $wanted; do
+        case " $current " in
+            *" $group "*) ;;
+            *) missing="$missing $group" ;;
+        esac
+    done
+    missing=$(printf '%s' "$missing" | sed -e 's/^ *//' -e 's/ *$//' -e 's/ /,/g')
+    [ -n "$missing" ] || continue
+
+    if usermod -aG "$missing" "$name" 2>/dev/null; then
+        log "added $name to $missing"
+    else
+        log "could not add $name to $missing; journal may stay unreadable"
+    fi
+done < "$passwd_file"
+
+exit 0

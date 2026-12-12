@@ -581,6 +581,14 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     install -Dm644 /ctx/shared/rowyn-greeter-account.conf \
         /usr/lib/systemd/system/sddm.service.d/51-rowyn-greeter-account.conf && \
     install -Dm644 /ctx/shared/rowyn-sessions.conf /usr/lib/tmpfiles.d/rowyn-sessions.conf && \
+    install -Dm755 /ctx/shared/rowyn-journal-access /usr/libexec/rowyn-journal-access && \
+    install -Dm644 /ctx/shared/rowyn-journal-access.service \
+        /usr/lib/systemd/system/rowyn-journal-access.service && \
+    install -Dm755 /ctx/shared/rowyn-greeter-diagnostics /usr/libexec/rowyn-greeter-diagnostics && \
+    install -Dm644 /ctx/shared/rowyn-greeter-diagnostics.service \
+        /usr/lib/systemd/system/rowyn-greeter-diagnostics.service && \
+    install -Dm644 /ctx/shared/rowyn-greeter-diagnostics.timer \
+        /usr/lib/systemd/system/rowyn-greeter-diagnostics.timer && \
     ROWYN_GREETER_USER=sddm /usr/libexec/rowyn-greeter-account
 
 # The rootfs normalizer deletes /var. Keep KDE defaults in /etc so they
@@ -802,7 +810,8 @@ RUN mkdir -p /etc/NetworkManager/system-connections /etc/NetworkManager/conf.d &
     printf '[keyfile]\nunmanaged-devices=none\n' > /etc/NetworkManager/conf.d/99-rowyn-managed.conf && \
     systemctl enable sddm.service NetworkManager.service firewalld.service \
         cups.service cups.socket cups-browsed.service \
-        avahi-daemon.service avahi-daemon.socket power-profiles-daemon.service && \
+        avahi-daemon.service avahi-daemon.socket power-profiles-daemon.service \
+        rowyn-journal-access.service rowyn-greeter-diagnostics.timer && \
     systemctl set-default graphical.target && \
     systemctl disable NetworkManager-wait-online.service && \
     systemctl mask systemd-networkd.service systemd-networkd-wait-online.service ufw.service && \

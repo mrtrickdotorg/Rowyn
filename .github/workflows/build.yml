@@ -668,6 +668,10 @@ jobs:
             grep -Fqx "ExecStartPre=-/usr/libexec/rowyn-greeter-account" /usr/lib/systemd/system/sddm.service.d/51-rowyn-greeter-account.conf
             passwd -S sddm | grep -Eq "^sddm L "
             ! chage -l sddm | grep -qE "^Password expires +: [0-9]"
+            test -x /usr/libexec/rowyn-journal-access
+            test -x /usr/libexec/rowyn-greeter-diagnostics
+            test -L /etc/systemd/system/timers.target.wants/rowyn-greeter-diagnostics.timer
+            test -L /etc/systemd/system/multi-user.target.wants/rowyn-journal-access.service
             test -s /usr/lib/tmpfiles.d/rowyn-sessions.conf
             grep -Fqx "f /run/utmp 0664 root utmp -" /usr/lib/tmpfiles.d/rowyn-sessions.conf
             grep -Fqx "f /var/log/wtmp 0664 root utmp -" /usr/lib/tmpfiles.d/rowyn-sessions.conf

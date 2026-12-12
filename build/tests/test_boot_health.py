@@ -63,6 +63,7 @@ if args[:1] == ["show-session"] and len(args) > 1:
             print("Type=" + row[1])
             print("Class=" + row[2])
             print("Active=" + row[3])
+            print("Service=" + (row[4] if len(row) > 4 else "login"))
             sys.exit(0)
     sys.exit(1)
 sys.exit(2)
@@ -127,7 +128,8 @@ class Sandbox:
         return path
 
     def set_sessions(self, *rows):
-        """Logind sessions as `id|type|class|active`; none means a dead greeter."""
+        """Logind sessions as `id|type|class|active[|service]`; none means a dead
+        greeter. The service defaults to `login`, i.e. not the display manager."""
         self.sessions.write_text("".join(row + "\n" for row in rows),
                                  encoding="utf-8")
 
@@ -188,17 +190,40 @@ class BootRecordingTests(unittest.TestCase):
         self.assertTrue(state["last_boot"]["healthy"])
         self.assertEqual(state["last_boot"]["digest"], DIGEST)
 
-    def test_known_good_image_is_never_judged_again(self):
+    def test_known_good_image_is_rechecked_but_never_rolled_back(self):
+        """A good image can stop reaching the desktop (see `/etc` drift)."""
         sb = Sandbox(self)
         sb.run("boot")
         for _ in range(4):
             result = sb.run("boot", active="")
             self.assertEqual(result.returncode, 0, result.stderr)
         state = sb.load()
+        self.assertIn(DIGEST, state["known_good"])
         self.assertNotIn(DIGEST, state["failures"])
         self.assertNotIn(DIGEST, state["quarantined"])
-        self.assertTrue(state["last_boot"]["healthy"])
+        # The record tells the truth about this boot instead of repeating the
+        # old verdict, and a rollback is never attempted for a known-good image.
+        self.assertFalse(state["last_boot"]["healthy"])
+        self.assertIn("known good image failed its checks", state["last_boot"]["reason"])
         self.assertEqual(sb.rollbacks(), 0)
+
+    def test_a_hand_started_wayland_session_does_not_mask_a_dead_greeter(self):
+        """`startplasma-wayland` from a TTY is the workaround, not a healthy boot."""
+        sb = Sandbox(self)
+        sb.set_sessions("1|tty|user|yes", "7|wayland|user|yes|login")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertFalse(desktop["ok"], desktop["detail"])
+        self.assertIn("no active greeter", desktop["detail"])
+        self.assertEqual(desktop["logind"]["sessions"][1]["service"], "login")
+
+    def test_a_session_started_by_sddm_satisfies_the_check(self):
+        sb = Sandbox(self)
+        sb.set_sessions("2|wayland|user|yes|sddm")
+        desktop = {c["name"]: c for c in
+                   json.loads(sb.run("check").stdout)["checks"]}["desktop"]
+        self.assertTrue(desktop["ok"], desktop["detail"])
+        self.assertIn("started by sddm", desktop["detail"])
 
     def test_three_unhealthy_boots_quarantine_and_roll_back(self):
         sb = Sandbox(self, active="")
@@ -327,7 +352,7 @@ class CheckTests(unittest.TestCase):
         self.assertFalse(document["healthy"])
 
     def test_user_wayland_and_x11_sessions_satisfy_the_check(self):
-        for row in ("3|wayland|user|yes", "3|x11|user|yes"):
+        for row in ("3|wayland|user|yes|sddm", "3|x11|user|yes|sddm"):
             with self.subTest(session=row):
                 sb = Sandbox(self)
                 sb.set_sessions(row)
@@ -374,8 +399,10 @@ class CheckTests(unittest.TestCase):
         evidence = desktop["logind"]
         self.assertIn("1 1000 user seat0 tty1", evidence["list_sessions"])
         self.assertEqual(evidence["sessions"], [
-            {"id": "1", "type": "tty", "class": "user", "active": "yes"},
-            {"id": "5", "type": "wayland", "class": "user", "active": "no"},
+            {"id": "1", "type": "tty", "class": "user", "active": "yes",
+             "service": "login"},
+            {"id": "5", "type": "wayland", "class": "user", "active": "no",
+             "service": "login"},
         ])
 
     def test_a_passing_session_check_records_no_snapshot(self):

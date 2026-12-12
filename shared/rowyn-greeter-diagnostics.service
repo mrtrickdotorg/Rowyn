@@ -1,0 +1,11 @@
+[Unit]
+Description=Record whether the greeter appeared, with the evidence
+After=graphical.target
+Documentation=file:/usr/share/rowyn/README.md
+
+[Service]
+Type=oneshot
+# Read-only snapshot; it must never make a bad boot worse.
+ExecStart=/usr/libexec/rowyn-greeter-diagnostics
+Nice=10
+IOSchedulingClass=idle

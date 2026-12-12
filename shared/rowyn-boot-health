@@ -356,6 +356,11 @@ def check_kernel_modules(cfg: Config) -> tuple[bool, str]:
 
 
 GRAPHICAL_SESSION_TYPES = ("wayland", "x11")
+# The only session owner that counts as "the desktop came up": a session the
+# display manager started (greeter first, then the user's session after login).
+# Sessions started by login/ssh — including a hand-run startplasma-wayland on a
+# TTY — do not.
+DISPLAY_MANAGER_SERVICE = "sddm"
 MAX_SESSIONS = 64
 LOGIND_EVIDENCE_SESSIONS = 16
 LOGIND_EVIDENCE_CHARS = 4096
@@ -385,11 +390,14 @@ def _graphical_session(cfg: Config) -> tuple[bool, str, dict]:
     ``display-manager.service`` only says the daemon is running: SDDM stays
     active with no greeter on screen when its greeter process dies, which is
     the failure this check exists for. A TTY login does not count, so it
-    cannot mask a dead greeter.
+    cannot mask a dead greeter — and neither does a desktop started by hand
+    from that TTY (``startplasma-wayland``), which is exactly what a user
+    does when the greeter is dead. Only a greeter session, or a user session
+    whose logind ``Service`` is the display manager, satisfies the check.
 
     The third value is the evidence for the record: the list-sessions table
-    and every session's type, class and active value, including the sessions
-    that did not satisfy the check.
+    and every session's type, class, active and service value, including the
+    sessions that did not satisfy the check.
     """
     evidence: dict = {"sessions": []}
     try:
@@ -416,7 +424,8 @@ def _graphical_session(cfg: Config) -> tuple[bool, str, dict]:
         try:
             shown = subprocess.run(
                 [cfg.loginctl, "show-session", session,
-                 "-p", "Type", "-p", "Class", "-p", "Active"],
+                 "-p", "Type", "-p", "Class", "-p", "Active",
+                 "-p", "Service"],
                 capture_output=True, text=True, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
             record["error"] = str(error)
@@ -434,15 +443,20 @@ def _graphical_session(cfg: Config) -> tuple[bool, str, dict]:
         record["type"] = properties.get("Type", "")
         record["class"] = properties.get("Class", "")
         record["active"] = properties.get("Active", "")
+        record["service"] = properties.get("Service", "")
         evidence["sessions"].append(record)
         if record["active"] != "yes":
             continue
         # A greeter is graphical by definition even when SDDM labels its
         # session type differently; a user session counts only as Wayland/X11,
         # which excludes a TTY login kept open beside a dead greeter.
-        if record["type"] in GRAPHICAL_SESSION_TYPES or record["class"] == "greeter":
-            return True, (f"active {record['class'] or 'graphical'} session "
-                          f"{session} ({record['type'] or 'unknown'} type)"), evidence
+        if record["class"] == "greeter":
+            return True, (f"active greeter session {session} "
+                          f"({record['type'] or 'unknown'} type)"), evidence
+        if (record["type"] in GRAPHICAL_SESSION_TYPES
+                and record["service"] == DISPLAY_MANAGER_SERVICE):
+            return True, (f"active {record['type']} session {session} "
+                          f"started by {DISPLAY_MANAGER_SERVICE}"), evidence
     return False, "no active greeter or graphical user session", evidence
 
 
@@ -607,7 +621,24 @@ def cmd_boot(cfg: Config) -> int:
             save_state(cfg, state)
             return 0
         if digest in state["known_good"]:
-            record_last_boot(state, digest, True, "known good")
+            # A known-good image is still checked every boot. /etc survives an
+            # image update and user data drifts, so a previously good image
+            # can stop reaching the desktop; the state file must not keep
+            # claiming a health this boot did not observe. It is never rolled
+            # back for it — a previous deployment does not repair the drift —
+            # so the record is advisory rather than a quarantine candidate.
+            checks = run_checks(cfg)
+            failed = [check for check in checks if not check["ok"]]
+            if not failed:
+                record_last_boot(state, digest, True, "known good", checks)
+                save_state(cfg, state)
+                return 0
+            detail = "; ".join(
+                f"{check['name']}: {check['detail']}" for check in failed)
+            log(f"known good deployment {digest} failed this boot's checks: {detail}")
+            record_last_boot(state, digest, False,
+                             "known good image failed its checks: " + detail,
+                             checks)
             save_state(cfg, state)
             return 0
         checks = run_checks(cfg)

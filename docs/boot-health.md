@@ -12,31 +12,36 @@ exist here.
 ## What happens on a boot
 
 A timer (`rowyn-boot-health.timer`, 90 s after boot) runs
-`rowyn-boot-health boot` once. For a deployment that has already been
-confirmed healthy, nothing else happens — that is the whole cost on a normal
-boot.
+`rowyn-boot-health boot` once.
 
-For a deployment that has never been confirmed, the helper runs three bounded
-checks:
+Every boot runs three bounded checks, including on a deployment that has
+already been confirmed healthy:
 
 | Check | Passes when |
 | --- | --- |
 | `identity` | `/usr/lib/os-release` still says `NAME="Rowyn"` and `ID=rowyn` |
 | `kernel-modules` | `/usr/lib/modules/$(uname -r)` exists and is not empty |
-| `desktop` | `graphical.target` and `display-manager.service` are both active, and logind reports an active greeter or user Wayland/X11 session, all within the grace period (90 s) |
+| `desktop` | `graphical.target` and `display-manager.service` are both active, and logind reports an active greeter session or a user session whose `Service` is the display manager, all within the grace period (90 s) |
 
 The session requirement is the point of the check. A display-manager unit
 that is active says nothing about its greeter: SDDM stays up with no login
 screen when the greeter process dies (the 2026-12-03 failure), so a boot that
 only checked the unit counted as healthy while a TTY was the only way in. A
-`Class=greeter` session counts whatever its type, and a user session counts
-only when logind reports `Type=wayland` or `Type=x11`. A TTY login does not
-count, so keeping one open beside a dead greeter cannot mask it. If logind
-cannot be read at all, the check fails rather than guessing.
+`Class=greeter` session counts whatever its type. A user session counts only
+when logind reports `Type=wayland` or `Type=x11` **and** the session's
+`Service` is `sddm`: a TTY login does not count, and neither does
+`startplasma-wayland` run by hand from that TTY — the workaround a user reaches
+for when the greeter is dead. Without the service rule that workaround was
+recorded as a healthy boot. If logind cannot be read at all, the check fails
+rather than guessing.
 
-Passing records the digest as **known good**. A known-good deployment is never
-judged again: a failure after that point is environmental, not the image, and
-counting it could only roll back a working system.
+Passing records the digest as **known good**. A known-good deployment is still
+checked on every boot, because `/etc` survives image updates and user data
+drifts: a previously good image can stop reaching the desktop. A failure is
+recorded honestly in `last_boot` (`healthy: false`, with the same check detail
+and logind evidence), but it is **never** counted toward quarantine or rolled
+back — a previous deployment does not repair drift in `/etc`, and rolling back
+a working system over one bad boot is worse than the bad boot.
 
 Failing increments a per-digest counter. At the third failure the digest is
 **quarantined**, `bootc rollback` moves the machine to the previous

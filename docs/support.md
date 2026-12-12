@@ -23,7 +23,13 @@ Collected: OS release, kernel, image reference and digest (admin users only,
 through the bootc guard), kernel command line, GPU lines and loaded GPU
 modules, session type and desktop, failed systemd units, the last 120 error
 lines of this boot's journal, Flatpak and fwupd versions and Flatpak remotes,
-memory use, and disk use of `/` and `/var`. Every step has a timeout and a
+memory use, and disk use of `/` and `/var`.
+
+The journal section states when the account cannot read the system journal
+instead of printing the handful of messages it can see: `journalctl` exits 0
+and prints a hint when the user is in neither `adm` nor `systemd-journal`, and
+a short list there would read as an all-clear on a broken boot. Run
+`sudo journalctl -p err -b --no-pager -n 120` for the full list. Every step has a timeout and a
 failure is noted in the report, not fatal.
 
 Redacted before anything is written: your user name and host name; home
@@ -37,6 +43,22 @@ such as a machine id become `<hex>`) and long mixed-case key-like blobs.
 Scrubbing is pattern based and is a safety net, not a guarantee, so read the
 file. Rare false positives are expected (for example a four-part version
 number that looks like an IPv4 address).
+
+## Reading the boot journal
+
+`rowyn-journal-access` (a oneshot before `display-manager.service`) adds
+interactive accounts to `adm` and `systemd-journal` — the groups Ubuntu's
+first-user setup grants — and to `lpadmin` for the Hub's print queue
+management. The installer only grants `sudo`, `audio`, `video` and `render`, so
+without it `journalctl` shows little more than the user's own session.
+Membership applies to the next login.
+
+`rowyn-greeter-diagnostics.timer` writes `/var/log/rowyn/greeter.log` 45 s
+after every boot: unit state, `passwd -S sddm`, every logind session with its
+type/class/active/service, the greeter-related SDDM journal lines, and a
+one-line verdict. It is world-readable on purpose — a black VT with a working
+TTY should be self-explanatory. Nothing in it is a secret; it contains the
+account names and session layout of the machine, so read it before sharing it.
 
 ## rowyn-controller-check
 

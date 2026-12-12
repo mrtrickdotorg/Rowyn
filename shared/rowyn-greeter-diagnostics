@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Record, once per boot, whether the greeter actually appeared — and if not,
+what the display manager and logind said.
+
+SDDM stays "active" when its greeter process dies, and the greeter's stderr
+goes to the system journal, which a regular account cannot read. That
+combination makes a dead greeter invisible: the desktop never comes up and
+nothing the user can open explains why.
+
+This writes a bounded, world-readable snapshot to /var/log/rowyn/greeter.log:
+unit state, the account's password state, every logind session with its
+type/class/service, and the greeter-related journal lines. It never changes
+anything and never fails the boot.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+LOG = Path(os.environ.get("ROWYN_GREETER_LOG", "/var/log/rowyn/greeter.log"))
+MAX_LINES = 120
+MAX_BYTES = 96 * 1024
+KEYWORDS = ("greeter", "sddm-helper", "kwin_wayland", "pam_unix",
+            "auth", "drm", "permission", "error", "failed", "stopped")
+
+
+def run(cmd, timeout=15):
+    try:
+        done = subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        return 1, f"{cmd[0]}: {error}"
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+
+def sessions():
+    """(verdict, lines) — a greeter or display-manager session counts."""
+    _, table = run(["loginctl", "list-sessions", "--no-legend", "--no-pager"])
+    lines = ["## logind sessions", table.strip() or "(none)"]
+    found = False
+    for row in table.splitlines():
+        fields = row.split()
+        if not fields:
+            continue
+        _, props = run(["loginctl", "show-session", fields[0],
+                        "-p", "Type", "-p", "Class", "-p", "Active", "-p", "Service"])
+        values = dict(line.partition("=")[::2] for line in props.splitlines() if "=" in line)
+        lines.append(f"- {fields[0]}: type={values.get('Type', '?')} "
+                     f"class={values.get('Class', '?')} "
+                     f"active={values.get('Active', '?')} "
+                     f"service={values.get('Service', '?')}")
+        if values.get("Active") == "yes" and (
+                values.get("Class") == "greeter" or values.get("Service") == "sddm"):
+            found = True
+    return found, lines
+
+
+def main() -> int:
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    sections = [f"# Rowyn greeter diagnostics — {stamp}", ""]
+
+    _, manager = run(["systemctl", "is-active", "sddm.service"])
+    _, graphical = run(["systemctl", "is-active", "graphical.target"])
+    sections += ["## units", f"sddm.service: {manager.strip()}",
+                 f"graphical.target: {graphical.strip()}", ""]
+
+    _, account = run(["passwd", "-S", "sddm"])
+    sections += ["## greeter account", account.strip() or "(unavailable)", ""]
+
+    present, session_lines = sessions()
+    sections += session_lines
+    sections.append("")
+
+    _, journal = run(["journalctl", "-u", "sddm", "-b", "--no-pager", "-n", "400"], timeout=30)
+    interesting = [line for line in journal.splitlines()
+                   if any(word in line.lower() for word in KEYWORDS)]
+    sections += ["## sddm journal (greeter-related, last %d)" % MAX_LINES]
+    sections += interesting[-MAX_LINES:] or ["(nothing greeter-related in this boot's journal)"]
+    sections.append("")
+
+    sections += ["## verdict",
+                 "greeter or display-manager session present" if present else
+                 "NO greeter or display-manager session — the desktop cannot come up; "
+                 "see the account, session and journal evidence above"]
+
+    text = "\n".join(sections) + "\n"
+    if len(text) > MAX_BYTES:
+        text = text[:MAX_BYTES] + "\n[truncated]\n"
+
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    temporary = LOG.with_suffix(".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.chmod(0o644)
+    temporary.replace(LOG)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

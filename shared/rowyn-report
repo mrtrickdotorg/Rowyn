@@ -296,6 +296,28 @@ def image_from_bootc(js):
         return None, None
 
 
+JOURNAL_BLIND_HINT = "not seeing messages from other users"
+
+
+def journal_section(ok, text):
+    """Journal errors, or an honest note when this account cannot see them.
+
+    journalctl exits 0 and prints a hint on stderr when the account is in
+    neither `adm` nor `systemd-journal`, so the captured text is only this
+    session's messages. Without this note the section reads as an all-clear
+    on exactly the boots (display manager, kernel) the report exists for.
+    """
+    if not ok:
+        return text
+    if JOURNAL_BLIND_HINT in text:
+        return ("Not readable by this account: it is not in the adm or "
+                "systemd-journal group, so only its own session's messages "
+                "are visible here.\n"
+                "For the boot journal, run:\n"
+                "  sudo journalctl -p err -b --no-pager -n 120")
+    return text
+
+
 def gather(use_sudo=True):
     """Return (sections, facts). sections: list of (title, body)."""
     import json
@@ -381,7 +403,8 @@ def gather(use_sudo=True):
     sections.append(("Failed units", txt if (ok and txt) else ("none" if ok else txt)))
 
     ok, txt = run(["journalctl", "-p", "err", "-b", "--no-pager", "-n", "120"], timeout=30)
-    sections.append(("Journal errors (this boot, last 120)", txt if ok else txt))
+    sections.append(("Journal errors (this boot, last 120)",
+                     journal_section(ok, txt)))
 
     parts = []
     for cmd in (["flatpak", "--version"], ["flatpak", "remotes", "--columns=name,url"],

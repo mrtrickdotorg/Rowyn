@@ -23,6 +23,26 @@ def status_document():
     }})
 
 
+class JournalSectionTests(unittest.TestCase):
+    """A blind account must not produce a false all-clear."""
+
+    def test_a_readable_journal_is_passed_through(self):
+        text = "Dec 07 host sddm: Greeter stopped"
+        self.assertEqual(report.journal_section(True, text), text)
+
+    def test_journalctl_hint_becomes_an_explicit_note(self):
+        blind = ("Hint: You are currently not seeing messages from other users "
+                 "and the system.\nDec 07 host whatever: something")
+        section = report.journal_section(True, blind)
+        self.assertIn("Not readable by this account", section)
+        self.assertIn("sudo journalctl -p err", section)
+        self.assertNotIn("whatever", section)
+
+    def test_a_failed_invocation_keeps_its_own_error_text(self):
+        self.assertEqual(report.journal_section(False, "journalctl: not installed"),
+                         "journalctl: not installed")
+
+
 class ProvenanceFixtures(unittest.TestCase):
     def tearDown(self):
         report._PUBLIC_VALUES.clear()

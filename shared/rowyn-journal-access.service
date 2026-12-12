@@ -1,0 +1,15 @@
+[Unit]
+Description=Add interactive users to the journal and printer admin groups
+Documentation=file:/usr/share/rowyn/README.md
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Runs once per boot; idempotent. A failure must not block the desktop, but
+# the journal line is the only record that it happened.
+ExecStart=/usr/libexec/rowyn-journal-access
+
+[Install]
+WantedBy=multi-user.target
