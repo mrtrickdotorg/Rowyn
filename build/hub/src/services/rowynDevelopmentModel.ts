@@ -213,7 +213,7 @@ export function presetOperation(id: string): `preset:${string}` | null {
 // boundary. No published Ubuntu image carries the USN-8996-1 apt fix yet, so
 // the managed container also upgrades apt before any preset installs packages.
 export const DEVELOPMENT_IMAGE =
-  'docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd';
+  'docker.io/library/ubuntu@sha256:b64697216c22662a1a233b17efe743e2776cc7f2f01dfa708741ecff17e263a1';
 export const DEVELOPMENT_IMAGE_LABEL = 'Ubuntu 27.04 (digest-pinned)';
 export const APT_FLOOR = '3.3.3ubuntu0.1';
 export const POLL_LIMIT = 1800;

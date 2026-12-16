@@ -12,7 +12,7 @@ const NAME: &str = "rowyn-ubuntu-dev";
 // Digest-pinned: the 27.04 tag moves, and a moving tag cannot decide which
 // image the managed environment is verified against.
 const IMAGE: &str =
-    "docker.io/library/ubuntu@sha256:cd7b86fb382c5c911a75d4fafb0a1aa9dcf60e6685c801808d620ebb0f4754bd";
+    "docker.io/library/ubuntu@sha256:b64697216c22662a1a233b17efe743e2776cc7f2f01dfa708741ecff17e263a1";
 // Containers created before the digest pin report the tag; the Rowyn labels
 // still decide ownership.
 const IMAGE_TAG_ALIAS: &str = "docker.io/library/ubuntu:27.04";
