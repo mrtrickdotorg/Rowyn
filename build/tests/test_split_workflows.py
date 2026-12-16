@@ -93,7 +93,10 @@ class SourceTests(unittest.TestCase):
                 self.resolve(labels=labels)
 
     def test_untrusted_upstream_cannot_reach_artifact(self):
-        for key, value in (("event", "pull_request"), ("head_branch", "feature"),
+        # workflow_dispatch CI runs hand off through an explicit dispatch with
+        # the exact digest/revision pair; the automatic path accepts pushes only.
+        for key, value in (("event", "pull_request"), ("event", "workflow_dispatch"),
+                           ("head_branch", "feature"),
                            ("head_repository", {"full_name": "attacker/Rowyn"}),
                            ("repository", {"full_name": "attacker/Rowyn"}),
                            ("conclusion", "failure"), ("status", "in_progress"),
@@ -282,6 +285,92 @@ class WorkflowTests(unittest.TestCase):
                     "https://github.com/mrtrickdotorg/Rowyn/.github/workflows/build.yml@refs/heads/main",
                     "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
                     source.IMAGE + "@" + DIGEST])
+
+    def test_workflow_dispatch_ci_dispatches_the_iso_after_promotion(self):
+        image = yaml.safe_load(IMAGE_WORKFLOW.read_text(encoding="utf-8"))
+        iso = yaml.safe_load((ROOT / ".github/workflows/installer-iso.yml").read_text(encoding="utf-8"))
+        jobs = image["jobs"]
+        self.assertEqual(jobs["build"]["outputs"]["image_digest"],
+                         "${{ steps.publish.outputs.image_digest }}")
+        self.assertEqual(jobs["build"]["outputs"]["source_revision"],
+                         "${{ steps.build_image.outputs.input_revision }}")
+        dispatch = jobs["iso-dispatch"]
+        self.assertEqual(dispatch["if"],
+                         "github.event_name == 'workflow_dispatch' && "
+                         "github.ref == 'refs/heads/main' && "
+                         "github.repository == 'mrtrickdotorg/Rowyn'")
+        self.assertEqual(dispatch["needs"], ["build", "promote"])
+        self.assertEqual(dispatch["permissions"], {"contents": "read", "actions": "write"})
+        self.assertNotIn("always()", dispatch["if"])
+        step = dispatch["steps"][0]
+        self.assertEqual(step["env"], {
+            "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+            "IMAGE_DIGEST": "${{ needs.build.outputs.image_digest }}",
+            "SOURCE_REVISION": "${{ needs.build.outputs.source_revision }}",
+        })
+        # A push starts the ISO through workflow_run; a workflow_dispatch CI
+        # run does not also qualify there, so exactly one ISO builds per run.
+        gate = iso["jobs"]["validate"]["if"]
+        self.assertIn("github.event.workflow_run.event == 'push'", gate)
+        self.assertNotIn("github.event.workflow_run.event == 'workflow_dispatch'", gate)
+
+        with tempfile.TemporaryDirectory(prefix="rowyn-iso-dispatch-") as temp:
+            temp = Path(temp)
+            fake_bin = temp / "bin"
+            fake_bin.mkdir()
+            log = temp / "gh-calls.jsonl"
+            gh = fake_bin / "gh"
+            gh.write_text(
+                "#!/usr/bin/python3\n"
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "assert os.environ['GH_TOKEN'] == 'test-token'\n"
+                "log = Path(os.environ['TEST_LOG'])\n"
+                "with log.open('a') as out:\n"
+                "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                "calls = len(log.read_text().splitlines())\n"
+                "sys.exit(1 if calls <= int(os.environ.get('FAIL_FIRST', '0')) else 0)\n",
+                encoding="utf-8",
+            )
+            gh.chmod(0o755)
+            sleep = fake_bin / "sleep"
+            sleep.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            sleep.chmod(0o755)
+            env = {
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+                "TEST_LOG": str(log),
+                "GH_TOKEN": "test-token",
+                "GITHUB_REPOSITORY": "mrtrickdotorg/Rowyn",
+                "IMAGE_DIGEST": DIGEST,
+                "SOURCE_REVISION": SHA,
+            }
+            expected = ["workflow", "run", "installer-iso.yml",
+                        "--repo", "mrtrickdotorg/Rowyn", "--ref", "main",
+                        "-f", "image_digest=" + DIGEST, "-f", "source_sha=" + SHA]
+            for fail_first, calls, ok in ((0, 1, True), (1, 2, True), (3, 3, False)):
+                with self.subTest(fail_first=fail_first):
+                    log.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", step["run"]],
+                        cwd=ROOT, env=dict(env, FAIL_FIRST=str(fail_first)),
+                        text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, ok, result.stderr)
+                    lines = log.read_text().splitlines() if log.exists() else []
+                    self.assertEqual(len(lines), calls)
+                    for line in lines:
+                        self.assertEqual(json.loads(line), expected)
+            for key, value in (("IMAGE_DIGEST", "sha256:bad"),
+                               ("IMAGE_DIGEST", DIGEST + "\n--field=x"),
+                               ("SOURCE_REVISION", "a" * 7),
+                               ("SOURCE_REVISION", SHA + "\n--field=x")):
+                with self.subTest(key=key, value=value):
+                    log.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", step["run"]],
+                        cwd=ROOT, env=dict(env, **{key: value}),
+                        text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(log.exists())
 
     def test_release_trust_order_and_identity(self):
         image = yaml.safe_load(IMAGE_WORKFLOW.read_text())

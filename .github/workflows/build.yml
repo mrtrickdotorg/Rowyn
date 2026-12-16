@@ -261,6 +261,9 @@ jobs:
     outputs:
       image_ref: ${{ steps.publish.outputs.image_ref }}
       image_digest: ${{ steps.publish.outputs.image_digest }}
+      # The payload revision the image label and build-info.json carry; the
+      # ISO workflow's digest/revision guard requires exactly this value.
+      source_revision: ${{ steps.build_image.outputs.input_revision }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1277,4 +1280,46 @@ jobs:
           testing_digest="$(skopeo inspect --no-creds \
             --format '{{.Digest}}' "docker://${DEST_IMAGE}:testing")"
           [[ "${testing_digest}" == "${DESTINATION_DIGEST}" ]]
+
+  # A push starts the ISO workflow through workflow_run. A Rowyn CI run
+  # started by workflow_dispatch (the pin workflow's bump and routine
+  # rebuilds) is itself started with the repository token, and GitHub does
+  # not start workflow_run workflows from token-started runs, so that path
+  # would leave the installer ISO wrapping the previous build. Dispatch the
+  # ISO explicitly for the exact signed image and payload revision this run
+  # promoted; workflow_dispatch CI runs are excluded from the workflow_run
+  # gate, so each run produces one ISO, not two.
+  iso-dispatch:
+    name: Dispatch installer ISO
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'mrtrickdotorg/Rowyn'
+    needs: [build, promote]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch installer ISO for the promoted image
+        shell: bash --noprofile --norc -euo pipefail {0}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          SOURCE_REVISION: ${{ needs.build.outputs.source_revision }}
+        run: |
+          [[ "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "${SOURCE_REVISION}" =~ ^[0-9a-f]{40}$ ]]
+          # The ISO workflow's dispatch path refuses a digest whose revision
+          # label differs from source_sha. This run built the digest with
+          # exactly this payload revision, so the pair passes that guard and
+          # the ISO is named for the commit it installs.
+          for attempt in 1 2 3; do
+            if gh workflow run installer-iso.yml --repo "${GITHUB_REPOSITORY}" --ref main \
+                 -f image_digest="${IMAGE_DIGEST}" -f source_sha="${SOURCE_REVISION}"; then
+              exit 0
+            fi
+            echo "::warning::ISO dispatch attempt ${attempt} failed; retrying" >&2
+            sleep 15
+          done
+          echo "::error::ISO dispatch failed after three attempts" >&2
+          exit 1
 

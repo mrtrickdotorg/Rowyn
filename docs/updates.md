@@ -551,6 +551,14 @@ of waiting for the next Canonical base republication. The bump
 dispatch and the routine dispatch can never both fire: they
 key off opposite values of the same committed signal.
 
+A routine rebuild also refreshes the installer ISO. The pin workflow
+starts Rowyn CI with the repository token, and GitHub does not start
+`workflow_run` workflows from token-started runs, so after promotion
+Rowyn CI dispatches `installer-iso.yml` itself with that run's exact
+image digest and payload revision. The ISO therefore wraps the same
+build that moved `:stable`, not the previous one. Pin bumps use the
+same dispatched path, so they refresh the ISO too.
+
 The cadence was enabled daily on 2026-11-21, gated on the
 double-build proof above, and changed to every two days on
 2026-11-25. Enabling it earlier would have pushed a

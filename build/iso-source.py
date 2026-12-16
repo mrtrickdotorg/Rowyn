@@ -30,10 +30,13 @@ def require(condition, message):
 
 
 def trusted_run(run):
+    # Only a push reaches here through workflow_run. A workflow_dispatch CI
+    # run is handed off by an explicit dispatch that states the exact
+    # digest/revision pair, so the automatic path never selects one.
     require(run["repository"]["full_name"] == REPO and
             run["head_repository"]["full_name"] == REPO and
             run["head_branch"] == "main" and
-            run["event"] in ("push", "workflow_dispatch") and
+            run["event"] == "push" and
             run["path"] == ".github/workflows/build.yml" and
             run["status"] == "completed" and run["conclusion"] == "success",
             "not a successful trusted main image release")
