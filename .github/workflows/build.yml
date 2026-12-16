@@ -64,7 +64,7 @@ jobs:
       image_inputs: ${{ steps.image_inputs.outputs.changed }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The image-input gate diffs this push against its parent, so the
           # shallow default is not enough.
@@ -165,7 +165,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Fetch and port pinned upstream System Hub source
         shell: bash --noprofile --norc -euo pipefail {0}
@@ -266,7 +266,7 @@ jobs:
       source_revision: ${{ steps.build_image.outputs.input_revision }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Full history: the Build image step derives the
@@ -976,7 +976,7 @@ jobs:
             > output/image-build-metadata.json
 
       - name: Upload immutable image metadata
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rowyn-image-metadata-${{ github.sha }}
           path: output/image-build-metadata.json
@@ -1049,7 +1049,7 @@ jobs:
       destination_digest: ${{ steps.build_destination.outputs.destination_digest }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false

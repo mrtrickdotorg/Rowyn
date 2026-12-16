@@ -86,7 +86,7 @@ jobs:
       r2_state: ${{ steps.r2cfg.outputs.state }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # workflow_run: build the ISO from the exact commit that built the
           # image, not whatever main is now. dispatch/push keep main so an ISO
@@ -235,7 +235,7 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # workflow_run: build the ISO from the exact commit that built the
           # image, not whatever main is now. dispatch/push keep main so an ISO
@@ -413,7 +413,7 @@ jobs:
 
       - name: Upload ISO smoke evidence
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rowyn-iso-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -538,7 +538,7 @@ jobs:
 
       - name: Upload custom installer ISO
         if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rowyn-custom-installer-iso-${{ steps.source.outputs.source_sha }}-${{ github.run_id }}
           path: |
