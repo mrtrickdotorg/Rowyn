@@ -153,7 +153,84 @@ def runtime_closure(root=Path("/"), runner=output, process_runner=subprocess.run
         raise ValueError('missing systemd-boot EFI binary')
 
 
+def _partition_records(records):
+    for record in records:
+        yield record
+        yield from _partition_records(record.get('children') or [])
+
+
+def windows_blockers(disk, run=output, process_runner=subprocess.run):
+    """Guidance blockers for install-alongside-Windows on ``disk``.
+
+    The installer daemon remains the authority (it re-verifies the NTFS
+    dirty bit at commit time and rejects enabled Secure Boot); this
+    read-only check runs earlier in Prepare so the user gets the fix —
+    disable Secure Boot, unlock BitLocker, fully shut Windows down —
+    instead of a bare refusal after they have already answered the
+    partition prompt. Only positive evidence blocks: an unreadable
+    Secure Boot probe is left to the daemon's corroborated classify.
+    """
+    blockers = []
+    secure_boot_enabled = False
+    for argv, needle in (
+        (('/usr/bin/bootctl', 'status'), 'enabled'),
+        (('/usr/bin/mokutil', '--sb-state'), 'enabled'),
+    ):
+        try:
+            text = run(*argv)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if argv[0].endswith('bootctl'):
+            secure_boot_enabled |= re.search(
+                r'Secure Boot:\s+enabled\b', text) is not None
+        else:
+            secure_boot_enabled |= 'SecureBoot enabled' in text
+    if secure_boot_enabled:
+        blockers.append(
+            'Secure Boot is enabled: Rowyn cannot enroll keys, so disable '
+            'Secure Boot in firmware setup, then retry the install.')
+    try:
+        records = json.loads(run(
+            '/usr/bin/lsblk', '--json', '--paths',
+            '--output', 'NAME,FSTYPE', disk))['blockdevices']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        records = []
+    for record in _partition_records(records):
+        device, fstype = record.get('name'), record.get('fstype')
+        if not device or not fstype:
+            continue
+        if fstype == 'BitLocker':
+            blockers.append(
+                f'{device}: BitLocker volume detected; unlock or decrypt '
+                'it in Windows first. Rowyn cannot open a locked volume '
+                'and will not offer it for install-alongside.')
+        elif fstype == 'ntfs':
+            try:
+                probe = process_runner(
+                    ['/usr/bin/ntfsfix', '-n', device],
+                    capture_output=True, text=True, timeout=30)
+                combined = f'{probe.stdout or ""}\n{probe.stderr or ""}'.lower()
+                clean = (probe.returncode == 0 and 'dirty' not in combined
+                         and 'corrupt' not in combined)
+            except (OSError, subprocess.SubprocessError):
+                clean = False
+            if not clean:
+                blockers.append(
+                    f'{device}: NTFS volume is not clean (dirty bit set or '
+                    'errors reported), usually because Windows fast startup '
+                    'hibernated it. Shut Windows down fully (turn fast '
+                    'startup off) or restart Windows, then retry. Rowyn '
+                    'will not shrink a hibernated volume.')
+    return blockers
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == '--windows-check':
+        blockers = windows_blockers(sys.argv[2])
+        if blockers:
+            raise ValueError('\n'.join(blockers))
+        print('No Windows install-alongside blockers found on ' + sys.argv[2])
+        return
     runtime_closure()
     if len(sys.argv) == 2 and sys.argv[1] == '--runtime-only':
         print('Ubuntu installer dynamic libraries, helpers and CLI closure passed')

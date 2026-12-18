@@ -353,6 +353,11 @@ class PinnedInstallerJunkCutTests(unittest.TestCase):
                             prepare.index("rowyn-live-preflight"))
             self.assertLess(prepare.index("verify_install_source"),
                             prepare.index("rowyn-live-preflight"))
+            # The windows guidance check runs for resize_ntfs only,
+            # after the generic live preflight, still before Storage.
+            self.assertIn('"--windows-check"', prepare)
+            self.assertLess(prepare.index("rowyn-live-preflight"),
+                            prepare.index('"--windows-check"'))
 
             # The bounded prepare_btrfs_target fix is in: a resize plan
             # (no target_partition) formats the partition the storage

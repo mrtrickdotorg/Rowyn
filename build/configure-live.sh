@@ -136,7 +136,7 @@ cat > /etc/xdg/autostart/rowyn-installer.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Install Rowyn
-Comment=Ubuntu live session; changes are lost at reboot. UEFI, Secure Boot disabled, whole-disk plaintext only.
+Comment=Ubuntu live session; changes are lost at reboot. x86-64 UEFI, Secure Boot disabled, plaintext installs (whole-disk, or install alongside Windows experimental).
 Exec=/usr/bin/rowyn-launch-installer
 Terminal=false
 EOF

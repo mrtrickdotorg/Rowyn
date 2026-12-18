@@ -556,6 +556,75 @@ class LiveBootcConfigurationTests(unittest.TestCase):
                 self.assertEqual(validator(root), path)
                 path.unlink()
 
+    def test_windows_check_names_blockers_with_the_windows_side_fix(self):
+        blockers_fn = getattr(live, "windows_blockers", None)
+        self.assertTrue(callable(blockers_fn), "live preflight must offer a windows check")
+        assert callable(blockers_fn)
+
+        class Probe:
+            def __init__(self, returncode=0, stdout="", stderr=""):
+                self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+        def run_for(bootctl, mokutil, lsblk):
+            def run(*args):
+                if args[0].endswith("bootctl"):
+                    return bootctl
+                if args[0].endswith("mokutil"):
+                    return mokutil
+                if args[0].endswith("lsblk"):
+                    return lsblk
+                raise AssertionError("unexpected command: " + str(args))
+            return run
+
+        clean_lsblk = json.dumps({"blockdevices": [
+            {"name": "/dev/vda", "fstype": None, "children": [
+                {"name": "/dev/vda1", "fstype": "ntfs"},
+                {"name": "/dev/vda2", "fstype": "vfat"},
+            ]},
+        ]})
+        clean_probe = lambda argv, **_kw: Probe(0, "No errors found.")  # noqa: E731
+
+        # Clean NTFS + Secure Boot disabled: nothing blocks.
+        self.assertEqual(blockers_fn(
+            "/dev/vda",
+            run=run_for("Secure Boot: disabled", "SecureBoot disabled", clean_lsblk),
+            process_runner=clean_probe), [])
+        # Secure Boot enabled (either probe) names the firmware fix once.
+        blocked = blockers_fn(
+            "/dev/vda",
+            run=run_for("Secure Boot: enabled", "SecureBoot enabled", clean_lsblk),
+            process_runner=clean_probe)
+        self.assertEqual(len(blocked), 1)
+        self.assertIn("Secure Boot is enabled", blocked[0])
+        self.assertIn("firmware setup", blocked[0])
+        # BitLocker volumes are named, never probed with ntfsfix.
+        bitlocker_lsblk = json.dumps({"blockdevices": [
+            {"name": "/dev/vda", "fstype": None, "children": [
+                {"name": "/dev/vda1", "fstype": "BitLocker"},
+            ]},
+        ]})
+
+        def no_probe(argv, **_kw):
+            raise AssertionError("ntfsfix must not run on a BitLocker volume")
+
+        blocked = blockers_fn(
+            "/dev/vda",
+            run=run_for("Secure Boot: disabled", "SecureBoot disabled", bitlocker_lsblk),
+            process_runner=no_probe)
+        self.assertEqual(len(blocked), 1)
+        self.assertIn("BitLocker", blocked[0])
+        self.assertIn("unlock or decrypt", blocked[0])
+        # A dirty/hibernated NTFS volume names the fast-startup fix; the
+        # daemon's own attestation uses the same ntfsfix -n evidence.
+        dirty_probe = lambda argv, **_kw: Probe(1, "Volume is dirty. Scheduled for an automatic chkdsk.")  # noqa: E731
+        blocked = blockers_fn(
+            "/dev/vda",
+            run=run_for("Secure Boot: disabled", "SecureBoot disabled", clean_lsblk),
+            process_runner=dirty_probe)
+        self.assertEqual(len(blocked), 1)
+        self.assertIn("fast startup", blocked[0])
+        self.assertIn("will not shrink a hibernated volume", blocked[0])
+
     def test_live_dns_uses_persistent_tmpfiles_policy_and_casper_final_check(self):
         containerfile = (ROOT / "build/ubuntu-live.Containerfile").read_text()
         live_stage = containerfile.split("FROM ${UBUNTU_IMAGE} AS live", 1)[1]
@@ -1189,6 +1258,10 @@ class PinnedSourceTests(unittest.TestCase):
                 executor = (root / EXECUTOR).read_text()
                 prepare = executor[executor.index("            Phase::Prepare => {"):executor.index("            Phase::Storage =>")]
                 self.assertLess(prepare.index("self.verify_install_source(phase)?;"), prepare.index("rowyn-live-preflight"))
+                # Install-alongside runs the windows guidance check
+                # (Secure Boot / BitLocker / dirty NTFS) in Prepare.
+                self.assertIn('"resize_ntfs"', prepare)
+                self.assertIn('"--windows-check"', prepare)
                 self.assertIn('Command::new("/usr/bin/rowyn-cosign")', executor)
                 self.assertIn('"--certificate-identity"', executor)
                 self.assertIn(port.IDENTITY, executor)

@@ -498,6 +498,18 @@ def port_source(root, digest):
                     &mut preflight, || false, std::time::Duration::from_secs(30),
                 ).map_err(|error| NativePhaseError::Execution { phase,
                     message: format!("Ubuntu live preflight failed: {error}") })?;
+                // Install-alongside only: name the Windows-side fix
+                // (Secure Boot, BitLocker, fast-startup dirty NTFS)
+                // before any partition mutation. The daemon's own
+                // dirty-bit attestation still re-verifies at commit time.
+                if self.storage_plan.mode.as_str() == "resize_ntfs" {
+                    let mut windows = Command::new("/usr/libexec/rowyn-live-preflight");
+                    windows.arg("--windows-check").arg(&self.storage_plan.disk);
+                    super::installer_stream::run_command_timeout(
+                        &mut windows, || false, std::time::Duration::from_secs(30),
+                    ).map_err(|error| NativePhaseError::Execution { phase,
+                        message: format!("Windows install-alongside preflight failed: {error}") })?;
+                }
                 if !std::path::Path::new("/sys/firmware/efi").is_dir() {
                     return Err(NativePhaseError::Execution { phase,
                         message: "Rowyn currently requires UEFI firmware (CSM/BIOS unsupported)".into() });
