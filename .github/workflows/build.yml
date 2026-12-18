@@ -989,7 +989,13 @@ jobs:
   sign:
     name: Sign published image
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'mrtrickdotorg/Rowyn'
-    needs: build
+    # hub-tests gates signing (and therefore promotion and ISO dispatch):
+    # a Hub section, wiring or model regression must fail the run instead
+    # of shipping in a signed stable image. The image build itself stays
+    # parallel with hub-tests; an unsigned sha-tagged image is never
+    # installed from, because the ISO workflow only follows a successful
+    # promoted run.
+    needs: [build, hub-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -267,6 +267,14 @@ class HubTestJob(unittest.TestCase):
                       "cargo test --locked rowyn_ -- --nocapture"):
             self.assertIn(token, workflow)
 
+    def test_hub_tests_gate_signing_and_promotion(self):
+        # A Hub regression that only ran in parallel would turn the run red
+        # but still ship: sign needs build alone, so an unsigned image was
+        # promoted and dispatched to the ISO workflow on a green build job
+        # while hub-tests failed beside it. Signing must need hub-tests.
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("needs: [build, hub-tests]", workflow)
+
     def test_ci_fails_instead_of_skipping_when_a_fixture_base_is_missing(self):
         # The twelve policy-fixture tests return early with a "skipping" note
         # when the host has no policy-compliant temp base, and libtest hides

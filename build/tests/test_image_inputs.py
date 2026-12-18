@@ -245,9 +245,11 @@ class ImageInputGateTests(unittest.TestCase):
         self.assertIn(
             "needs.validate.outputs.image_inputs == 'true'",
             jobs["build"]["if"])
-        # sign and promote only need build, so a skipped build skips them;
-        # always() would resurrect them without an image to sign.
-        for name, expected in (("sign", "build"), ("promote", ["build", "sign"])):
+        # sign and promote need build without always(), so a skipped build
+        # skips them; always() would resurrect them without an image to
+        # sign. sign also needs hub-tests so a Hub regression blocks the
+        # signed, promoted image instead of merely reddening the run.
+        for name, expected in (("sign", ["build", "hub-tests"]), ("promote", ["build", "sign"])):
             job = jobs[name]
             self.assertEqual(job["needs"], expected)
             self.assertNotIn("always()", job["if"])
@@ -406,9 +408,9 @@ class ReproducibilityLedgerTests(unittest.TestCase):
         jobs = load_workflow()["jobs"]
         names = [step["name"] for step in jobs["build"]["steps"]]
         self.assertIn(self.COMPARE, names)
-        # A failed Build job is what stops the release chain; neither job
-        # may resurrect itself with always().
-        self.assertEqual(jobs["sign"]["needs"], "build")
+        # A failed Build (or Hub tests) job is what stops the release
+        # chain; neither job may resurrect itself with always().
+        self.assertEqual(jobs["sign"]["needs"], ["build", "hub-tests"])
         self.assertEqual(jobs["promote"]["needs"], ["build", "sign"])
         for job in (jobs["sign"], jobs["promote"]):
             self.assertNotIn("always()", job["if"])

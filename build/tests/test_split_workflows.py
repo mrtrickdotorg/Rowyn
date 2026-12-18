@@ -377,7 +377,9 @@ class WorkflowTests(unittest.TestCase):
         iso = yaml.safe_load((ROOT / ".github/workflows/installer-iso.yml").read_text())
         self.assertTrue("iso" not in image["jobs"], "ISO must not remain in payload workflow")
         self.assertEqual(image["jobs"]["build"]["needs"], "validate")
-        self.assertEqual(image["jobs"]["sign"]["needs"], "build")
+        # Signing also needs hub-tests: a Hub regression must block the
+        # signed, promoted image instead of merely reddening the run.
+        self.assertEqual(image["jobs"]["sign"]["needs"], ["build", "hub-tests"])
         for job in ("build", "sign"):
             gate = image["jobs"][job]["if"]
             for token in ("github.event_name == 'push'", "github.event_name == 'workflow_dispatch'",

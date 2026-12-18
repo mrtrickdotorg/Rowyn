@@ -48,7 +48,11 @@ SUBSTITUTED_DEBS = frozenset({
 # the same successor names. Verified against the tenacious archive on
 # 2026-12-02: every key is absent from tenacious and every value is
 # present (the FFmpeg 8.1 -> 9.0 and Boost 1.90 -> 1.92 transitions,
-# the Perl 5.42 -> 5.44 pair, and single-library soname bumps).
+# the Perl 5.42 -> 5.44 pair, and single-library soname bumps). The
+# libplacebo, libspdlog and libx265 bumps were verified the same way
+# on 2026-12-17, after the archive moved those three sonames again
+# and the ISO build failed with "Unable to locate package" for the
+# libplacebo and libx265 names.
 RENAMED_DEBS = {
     "libavcodec62": "libavcodec63",
     "libavdevice62": "libavdevice63",
@@ -68,11 +72,14 @@ RENAMED_DEBS = {
     "libntfs-3g90": "libntfs-3g91",
     "libopenjph0.28": "libopenjph0.33",
     "libperl5.42": "libperl5.44",
+    "libplacebo360": "libplacebo387",
     "libsimdutf33": "libsimdutf39",
+    "libspdlog1.15": "libspdlog1.17",
     "libswresample6": "libswresample7",
     "libswscale9": "libswscale10",
     "libunibreak7": "libunibreak8",
     "libupnp17t64": "libupnp22",
+    "libx265-216": "libx265-217",
     "perl-modules-5.42": "perl-modules-5.44",
 }
 
