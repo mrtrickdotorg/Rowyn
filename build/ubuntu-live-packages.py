@@ -39,20 +39,17 @@ SUBSTITUTED_DEBS = frozenset({
     "plasma-welcome",
 })
 
-# Packages renamed in the Ubuntu 27.04 (tenacious) archive relative to
-# the 26.10 reference set: soname and versioned-library bumps where the
-# old name no longer exists at all, so installing the reference name
-# fails with "Unable to locate package". The reference manifest stays
-# byte-identical to the official 26.10 file; the rename lives here,
-# next to SUBSTITUTED_DEBS, so install and parity verification resolve
-# the same successor names. Verified against the tenacious archive on
-# 2026-12-02: every key is absent from tenacious and every value is
-# present (the FFmpeg 8.1 -> 9.0 and Boost 1.90 -> 1.92 transitions,
-# the Perl 5.42 -> 5.44 pair, and single-library soname bumps). The
-# libplacebo, libspdlog and libx265 bumps were verified the same way
-# on 2026-12-17, after the archive moved those three sonames again
-# and the ISO build failed with "Unable to locate package" for the
-# libplacebo and libx265 names.
+# Pinned renames against the Ubuntu 27.04 (tenacious) archive relative to
+# the 26.10 reference set. A name whose library family is still in the
+# archive no longer needs an entry here: install-deb-packages resolves a
+# missing lib* name to the newest package of the same family at build
+# time (see LIBRARY_VERSION_TAIL / resolve_archive_renames) and records
+# the mapping in /usr/share/rowyn/live-package-renames.json, which
+# verify-package-parity reads back. This map is for names the resolver
+# cannot infer (non-library renames such as perl-modules-5.42, or a
+# family whose version scheme changed shape, like libimath-3-1-29t64)
+# and for deliberately pinning a successor. The reference manifest
+# stays byte-identical to the official 26.10 file.
 RENAMED_DEBS = {
     "libavcodec62": "libavcodec63",
     "libavdevice62": "libavdevice63",
@@ -99,6 +96,23 @@ def expected_debs(package_set):
         for name in package_set.debs
         if name not in SUBSTITUTED_DEBS
     ]
+# The reference manifest names the 26.10 sonames; the Ubuntu archive keeps only
+# the current one, so every library bump turns into "Unable to locate package".
+# These patterns split a library name into the family that does not change and
+# the version tail that does (libplacebo|360, libboost-thread|1.90.0,
+# libx265|-216), so a name the archive no longer ships can be matched against
+# the family this archive does ship. Newest member wins; a name that is not a
+# library (perl-modules-5.42) or has no surviving family is left for apt-get to
+# report as before.
+LIBRARY_VERSION_TAIL = (
+    re.compile(r"^(?P<family>.*?[^0-9])(?P<version>[0-9]+(?:\.[0-9]+)+)$"),
+    re.compile(r"^(?P<family>.*?[^0-9])-(?P<version>[0-9]+(?:-[0-9]+)*)$"),
+    re.compile(r"^(?P<family>.*?[^0-9])(?P<version>[0-9]+)$"),
+)
+# Written by install-deb-packages and read by verify-package-parity, so both
+# steps resolve against the archive they actually installed from even if the
+# archive moves between them.
+RENAMES_RECORD_RELPATH = Path("usr/share/rowyn/live-package-renames.json")
 ARCHITECTURE = "amd64"
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]*\Z")
 SNAP_NAME = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
@@ -171,6 +185,89 @@ def normalize_package_name(value):
     return value
 
 
+def renames_record_path(root=Path("/")):
+    return Path(root) / RENAMES_RECORD_RELPATH
+
+
+def _library_parts(name):
+    """(family, version tuple) for a runtime library package name, or None."""
+    core = name[:-3] if name.endswith("t64") else name
+    for pattern in LIBRARY_VERSION_TAIL:
+        match = pattern.match(core)
+        if match and len(match["family"]) >= 4:
+            version = tuple(int(part) for part in re.findall(r"[0-9]+", match["version"]))
+            return match["family"], version
+    return None
+
+
+def resolve_archive_renames(names, available):
+    """Resolve versioned library names to what this archive actually ships.
+
+    Returns ``(resolved, unresolved)``. ``resolved`` maps a name absent from
+    ``available`` to the newest package in the same library family;
+    ``unresolved`` lists absent names with no successor, which apt-get then
+    reports as before.
+    """
+    families = {}
+    for candidate in sorted(available):
+        parts = _library_parts(candidate)
+        if parts:
+            families.setdefault(parts[0], []).append((parts[1], candidate))
+    resolved, unresolved = {}, []
+    for name in names:
+        if name in available:
+            continue
+        parts = _library_parts(name) if name.startswith("lib") else None
+        choices = [choice for choice in families.get(parts[0], []) if choice[1] != name] if parts else []
+        if not choices:
+            unresolved.append(name)
+            continue
+        # Newest soname wins; the name breaks ties so the result never depends
+        # on archive listing order.
+        resolved[name] = max(choices)[1]
+    return resolved, unresolved
+
+
+def _write_renames_record(path, resolved, unresolved):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "resolved": dict(sorted(resolved.items())),
+        "unresolved": sorted(unresolved),
+    }
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def load_renames_record(root=Path("/")):
+    """Renames recorded when the live packages were installed, or ``{}``."""
+    try:
+        payload = json.loads(renames_record_path(root).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    resolved = payload.get("resolved") if isinstance(payload, dict) else None
+    if not isinstance(resolved, dict):
+        return {}
+    return {
+        old: new
+        for old, new in resolved.items()
+        if isinstance(old, str) and isinstance(new, str)
+        and PACKAGE_NAME.fullmatch(old) and PACKAGE_NAME.fullmatch(new)
+    }
+
+
+def _archive_package_names(runner):
+    """Every package name this archive can install, or None if unavailable."""
+    try:
+        listed = runner(["/usr/bin/apt-cache", "pkgnames"])
+    except RuntimeError as error:
+        print(f"warning: archive package index unavailable: {error}", file=sys.stderr)
+        return None
+    return {normalize_package_name(line) for line in listed.splitlines() if line.strip()}
+
+
 def run_checked(arguments, *, cwd=None):
     result = subprocess.run(arguments, cwd=cwd, text=True, capture_output=True, check=False)
     if result.returncode:
@@ -201,9 +298,18 @@ def run_checked(arguments, *, cwd=None):
     return result.stdout
 
 
-def install_deb_packages(manifest, runner=run_checked):
+def install_deb_packages(manifest, runner=run_checked, record_path=None):
     package_set = verify_reference_manifest(manifest)
     wanted = expected_debs(package_set)
+    available = _archive_package_names(runner)
+    if available is not None:
+        resolved, unresolved = resolve_archive_renames(wanted, available)
+        for old, new in sorted(resolved.items()):
+            print(f"{old} is not in this archive; using {new}")
+        if unresolved:
+            print("warning: no successor in this archive for: " + ", ".join(sorted(unresolved)))
+        wanted = [resolved.get(name, name) for name in wanted]
+        _write_renames_record(record_path or renames_record_path(), resolved, unresolved)
     runner(["/usr/bin/apt-get", "install", "-y", "--no-install-recommends", *wanted])
     installed = runner([
         "/usr/bin/dpkg-query", "-W", "--showformat=${Package}\\n",
@@ -321,7 +427,12 @@ def verify_package_parity(manifest, installed_manifest, root=Path("/")):
         for line in installed_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     }
-    missing = sorted(set(expected_debs(package_set)) - installed_names)
+    # The archived record carries the library renames install-deb-packages
+    # made, so parity compares against what was actually installed rather than
+    # re-resolving against an archive that may have moved again.
+    recorded = load_renames_record(root)
+    expected = [recorded.get(name, name) for name in expected_debs(package_set)]
+    missing = sorted(set(expected) - installed_names)
     if missing:
         raise ValueError("Kubuntu desktop live packages missing from image: " + ", ".join(missing))
     substituted_present = sorted(SUBSTITUTED_DEBS & installed_names)
@@ -335,7 +446,7 @@ def verify_package_parity(manifest, installed_manifest, root=Path("/")):
             key = f"snap:{name}"
             if key not in present:
                 output.write(f"{key}\t{channel}\t{revision}\n")
-    return len(expected_debs(package_set)), len(records)
+    return len(expected), len(records)
 
 
 def main(argv=None):

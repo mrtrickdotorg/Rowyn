@@ -190,24 +190,29 @@ class KubuntuDesktopLivePackageParityTests(unittest.TestCase):
 
         def fake_runner(arguments, **_kwargs):
             calls.append(arguments)
+            if arguments[0] == "/usr/bin/apt-cache":
+                return "".join(f"{name}\n" for name in self.packages.expected_debs(package_set))
             if arguments[0] == "/usr/bin/apt-get":
                 return ""
             if arguments[0] == "/usr/bin/dpkg-query":
                 return "".join(f"{name}\n" for name in self.packages.expected_debs(package_set))
             raise AssertionError("unexpected command: " + str(arguments))
 
-        self.packages.install_deb_packages(self.manifest, runner=fake_runner)
-        self.assertEqual(set(calls[0][4:]), set(self.packages.expected_debs(package_set)))
-        self.assertEqual(len(calls[0][4:]), 2166)
+        with tempfile.TemporaryDirectory(prefix="rowyn-live-record-") as temporary:
+            self.packages.install_deb_packages(
+                self.manifest, runner=fake_runner, record_path=Path(temporary) / "renames.json")
+        apt_call = next(call for call in calls if call[0] == "/usr/bin/apt-get")
+        self.assertEqual(set(apt_call[4:]), set(self.packages.expected_debs(package_set)))
+        self.assertEqual(len(apt_call[4:]), 2166)
         # Calamares is Kubuntu's installer; Rowyn ships its own bootc
         # installer, so the substituted packages never reach apt.
-        self.assertNotIn("calamares", calls[0][4:])
-        self.assertNotIn("kubuntu-installer-prompt", calls[0][4:])
+        self.assertNotIn("calamares", apt_call[4:])
+        self.assertNotIn("kubuntu-installer-prompt", apt_call[4:])
         self.assertIn("calamares", package_set.debs)
         # KDE Welcome (plasma-welcome) is the first-login popup Rowyn
         # suppresses on live and installed desktops alike; it is part of
         # the official set but must never reach apt either.
-        self.assertNotIn("plasma-welcome", calls[0][4:])
+        self.assertNotIn("plasma-welcome", apt_call[4:])
         self.assertIn("plasma-welcome", package_set.debs)
 
     def test_renamed_reference_packages_resolve_to_their_tenacious_successors(self):
@@ -316,6 +321,103 @@ class KubuntuDesktopLivePackageParityTests(unittest.TestCase):
             self.assertTrue(next(item for item in seed["snaps"] if item["name"] == "firefox")["classic"])
             self.assertTrue((root / "var/lib/snapd/seed/.snapd-explicit-install-stamp").is_file())
             self.assertEqual(sum(line.startswith("snap:") for line in installed.read_text().splitlines()), 8)
+
+
+class ArchiveRenameResolverTests(unittest.TestCase):
+    """Runtime library bumps must not need a manual RENAMED_DEBS patch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.packages = load_module("ubuntu_live_packages_resolver", "build/ubuntu-live-packages.py")
+        cls.manifest = ROOT / "build/kubuntu-desktop-live-26.10-amd64.manifest"
+
+    def test_a_missing_library_resolves_to_its_successor_in_the_archive(self):
+        resolved, unresolved = self.packages.resolve_archive_renames(
+            ["libplacebo360", "libavcodec62", "bash"],
+            {"libplacebo387", "libavcodec63", "bash"})
+        self.assertEqual(resolved, {"libplacebo360": "libplacebo387",
+                                    "libavcodec62": "libavcodec63"})
+        self.assertEqual(unresolved, [])
+
+    def test_the_newest_soname_wins_and_other_families_are_not_confused(self):
+        resolved, unresolved = self.packages.resolve_archive_renames(
+            ["libx265-216"],
+            {"libx265-199", "libx265-217", "libx11-6", "libx265-extra-217"})
+        self.assertEqual(resolved, {"libx265-216": "libx265-217"})
+        self.assertEqual(unresolved, [])
+
+    def test_dotted_boost_perl_and_t64_sonames_resolve(self):
+        resolved, unresolved = self.packages.resolve_archive_renames(
+            ["libboost-thread1.90.0", "libperl5.42", "libupnp17t64", "libspdlog1.15"],
+            {"libboost-thread1.92.0", "libperl5.44", "libupnp22", "libspdlog1.17"})
+        self.assertEqual(resolved, {
+            "libboost-thread1.90.0": "libboost-thread1.92.0",
+            "libperl5.42": "libperl5.44",
+            "libupnp17t64": "libupnp22",
+            "libspdlog1.15": "libspdlog1.17",
+        })
+        self.assertEqual(unresolved, [])
+
+    def test_non_library_names_and_lost_families_are_left_to_apt(self):
+        resolved, unresolved = self.packages.resolve_archive_renames(
+            ["perl-modules-5.42", "sddm", "libvanished123", "libreoffice-core"],
+            {"perl-modules-5.44", "sddm-greeter"})
+        self.assertEqual(resolved, {})
+        self.assertEqual(sorted(unresolved),
+                         ["libreoffice-core", "libvanished123", "perl-modules-5.42", "sddm"])
+
+    def test_install_resolves_the_successor_and_records_it_for_parity(self):
+        package_set = self.packages.verify_reference_manifest(self.manifest)
+        expected = self.packages.expected_debs(package_set)
+        obsolete, successor = "libplacebo387", "libplacebo388"
+        self.assertIn(obsolete, expected)
+        listed = [successor if name == obsolete else name for name in expected]
+        calls = []
+
+        def fake_runner(arguments, **_kwargs):
+            calls.append(arguments)
+            if arguments[0] in ("/usr/bin/apt-cache", "/usr/bin/dpkg-query"):
+                return "".join(f"{name}\n" for name in listed)
+            if arguments[0] == "/usr/bin/apt-get":
+                return ""
+            raise AssertionError("unexpected command: " + str(arguments))
+
+        with tempfile.TemporaryDirectory(prefix="rowyn-live-renames-") as temporary:
+            record = Path(temporary) / "usr/share/rowyn/live-package-renames.json"
+            self.packages.install_deb_packages(
+                self.manifest, runner=fake_runner, record_path=record)
+            payload = json.loads(record.read_text(encoding="utf-8"))
+        apt_call = next(call for call in calls if call[0] == "/usr/bin/apt-get")
+        self.assertIn(successor, apt_call)
+        self.assertNotIn(obsolete, apt_call)
+        self.assertEqual(payload["resolved"], {obsolete: successor})
+        self.assertEqual(payload["schema_version"], 1)
+
+    def test_parity_uses_the_recorded_successor_and_fails_without_it(self):
+        package_set = self.packages.verify_reference_manifest(self.manifest)
+        expected = self.packages.expected_debs(package_set)
+        obsolete, successor = "libplacebo387", "libplacebo388"
+
+        def installed_in(root):
+            path = root / "filesystem.manifest"
+            path.write_text("".join(
+                f"{successor if name == obsolete else name} 1\n" for name in expected),
+                encoding="utf-8")
+            return path
+
+        with tempfile.TemporaryDirectory(prefix="rowyn-live-parity-renames-") as temporary:
+            root = Path(temporary)
+            installed = installed_in(root)
+            with self.assertRaisesRegex(ValueError, obsolete):
+                self.packages.verify_package_parity(self.manifest, installed, root=root)
+            record = self.packages.renames_record_path(root)
+            record.parent.mkdir(parents=True)
+            record.write_text(json.dumps(
+                {"schema_version": 1, "resolved": {obsolete: successor}, "unresolved": []}),
+                encoding="utf-8")
+            # The deb side now passes; the missing snap seed is the next check.
+            with self.assertRaisesRegex(ValueError, "snap seed is missing"):
+                self.packages.verify_package_parity(self.manifest, installed, root=root)
 
 
 class UbuntuGuardTests(unittest.TestCase):

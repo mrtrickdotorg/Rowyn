@@ -143,6 +143,19 @@ successors (`RENAMED_DEBS`) for both install and parity; the
 reference manifest itself is untouched, and the live set's size
 is unchanged at 2,166 installed debs.
 
+Since 2026-12-18 a library bump no longer needs a code change at
+all. When `apt-cache pkgnames` does not list a `lib*` name from the
+reference set, the build takes the name apart into its family and
+version tail (`libplacebo|360`, `libboost-thread|1.90.0`,
+`libx265|-216`), picks the newest package of that family the
+archive actually ships, and installs it instead; non-library names
+and families that disappeared are still left for apt-get to report.
+The mapping used is recorded in
+`/usr/share/rowyn/live-package-renames.json` on the live image and
+read back by parity verification, so the two steps agree even if the
+archive moves between them. `RENAMED_DEBS` remains for non-library
+renames and explicit pins.
+
 ### Greeter fix: SDDM runs on Wayland (2026-12-03)
 
 The 27.04 image's first install on real hardware (an HP
