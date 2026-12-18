@@ -100,6 +100,17 @@ honest about the three possible answers:
    Adobe's current suite, anything with a Windows driver) genuinely
    have no path. The handler says so instead of wasting your time.
 
+## Game saves that live in AppData
+
+Move In stages only `Saved Games` and `Documents/My Games`. Many
+games keep saves under `AppData` instead, and those are not imported.
+[Ludusavi](https://github.com/mtkennerly/ludusavi) (in the Apps
+catalog) backs up game saves by title — including AppData locations
+and Proton prefixes — and restores them on the other side. Run it
+on Windows before you wipe or shrink anything you care about, and
+again on Rowyn after installing the same game. It is a backup tool,
+not a sync: the Windows copy stays where it was.
+
 ## "I downloaded a .deb file" (Chrome, Zoom, …)
 
 Rowyn still installs graphical apps as Flatpaks first: Flatpaks are

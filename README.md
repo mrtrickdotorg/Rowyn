@@ -56,6 +56,21 @@ Report problems in [GitHub Issues](https://github.com/mrtrickdotorg/Rowyn/issues
 
 Rowyn uses an Ubuntu port of the custom installer it shares lineage with. Rowyn is licensed under [Apache 2.0](LICENSE); upstream components retain their own licenses. It is an independent project, not an official Ubuntu or KDE edition.
 
+## Documentation
+
+- [Known issues and qualification status](docs/known-issues.md) — everything Rowyn does not yet claim, in one place
+- [Coming from Windows](docs/coming-from-windows.md) — honest answers for the first week: updates, OneDrive, `.exe` and `.deb` files, game saves
+- [Windows drives](docs/windows-drives.md) — NTFS/exFAT, fast-startup and BitLocker caveats
+- [A Windows 11 VM](docs/windows-vm.md) — for software with no Linux path
+- [Gaming](docs/gaming.md) — graphics stack, Steam stance, controllers
+- [Updates](docs/updates.md) and [update channels](docs/update-channels.md) — small downloads, the 48-hour stable soak, rollback
+- [Boot health](docs/boot-health.md) — how a bad image is detected and rolled back
+- [Performance](docs/performance.md) — what is measured, what is not claimed
+- [Support tools](docs/support.md) — `rowyn-report` and diagnostics
+- [Hub MVP](docs/hub-mvp.md) — what each Hub page does and does not do
+- [Building](docs/building.md) — image/ISO builds, verification, CI release flow
+- [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+
 <details>
 <summary><strong>Technical documentation and contributor resources</strong></summary>
 
