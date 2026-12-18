@@ -162,7 +162,7 @@ jobs:
     needs: validate
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,6 +213,24 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev \
             libssl-dev libxdo-dev
+
+      # The pinned-source Python contract tests skip in the validate job
+      # (no upstream checkout there — the skip baseline records them).
+      # Run the whole suite here, where the pinned upstream checkout from
+      # the port step above already exists and the Rust headers its
+      # compiled-source tests need were just installed, so a Hub/installer
+      # port regression fails CI instead of only failing locally. The
+      # skip baseline is re-checked under the same environment.
+      - name: Run pinned-source Python contract tests
+        shell: bash --noprofile --norc -euo pipefail {0}
+        env:
+          ROWYN_TEST_UPSTREAM_REPO: ${{ runner.temp }}/upstream-hub
+          ROWYN_MOUNT_FIXTURE_PRIVILEGED: "1"
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-yaml skopeo
+          skip_report="${RUNNER_TEMP}/rowyn-pinned-skip-report.txt"
+          python3 -B build/tests/rowyn_run_suite.py "${skip_report}"
+          python3 -B build/tests/skip_baseline.py "${skip_report}"
 
       # The Rowyn Rust tests — the twelve policy-fixture tests and the shared
       # fixture helper they use — exist only in the exported tree, so nothing
@@ -1239,11 +1257,15 @@ jobs:
           fi
 
       - name: Promote exact digest to destination stable
+        id: promote_channels
         shell: bash --noprofile --norc -euo pipefail {0}
         env:
           DESTINATION_DIGEST: ${{ steps.build_destination.outputs.destination_digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USERNAME: ${{ github.actor }}
+          # How long a digest must sit on :testing before :stable may
+          # advance to it (48h). See docs/update-channels.md.
+          ROWYN_STABLE_SOAK_SECONDS: "172800"
         run: |
           [[ "${DESTINATION_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
           test -n "${GHCR_TOKEN}"
@@ -1255,16 +1277,66 @@ jobs:
             --authfile "${auth_file}" \
             --username "${GHCR_USERNAME}" \
             --password-stdin ghcr.io
-          skopeo copy --preserve-digests \
-            --src-authfile "${auth_file}" --dest-authfile "${auth_file}" \
-            "docker://${DEST_IMAGE}@${DESTINATION_DIGEST}" \
-            "docker://${DEST_IMAGE}:stable"
+          # Channel soak: :testing always takes the new verified digest
+          # at once, but :stable may only advance to the digest that
+          # has already sat on :testing for the soak period — read
+          # before :testing is overwritten. Both tags carry the same
+          # signed derivative digest, so advancing stable to the
+          # previous testing digest needs no re-signing. With no
+          # previous testing digest (first promotion) both channels
+          # are established from this digest.
+          soak_seconds="${ROWYN_STABLE_SOAK_SECONDS:-172800}"
+          [[ "${soak_seconds}" =~ ^[0-9]+$ ]]
+          previous_testing_digest=""
+          previous_testing_created=""
+          if previous_testing_digest="$(skopeo inspect --authfile "${auth_file}" \
+               --format '{{.Digest}}' "docker://${DEST_IMAGE}:testing" 2>/dev/null)" \
+             && [[ "${previous_testing_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            previous_testing_created="$(skopeo inspect --authfile "${auth_file}" \
+              --format '{{.Created}}' "docker://${DEST_IMAGE}:testing" 2>/dev/null)" || previous_testing_created=""
+          else
+            previous_testing_digest=""
+          fi
+          current_stable_digest=""
+          if current_stable_digest="$(skopeo inspect --authfile "${auth_file}" \
+               --format '{{.Digest}}' "docker://${DEST_IMAGE}:stable" 2>/dev/null)" \
+             && [[ "${current_stable_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            :
+          else
+            current_stable_digest=""
+          fi
+          promoted_stable_digest="${current_stable_digest}"
+          if [[ -z "${previous_testing_digest}" ]]; then
+            echo "no previous testing digest; establishing both channels from this digest"
+            promoted_stable_digest="${DESTINATION_DIGEST}"
+          else
+            previous_epoch=0
+            if [[ -n "${previous_testing_created}" ]]; then
+              previous_epoch="$(date -u -d "${previous_testing_created}" +%s 2>/dev/null)" || previous_epoch=0
+            fi
+            now_epoch="$(date -u +%s)"
+            if (( previous_epoch > 0 && now_epoch - previous_epoch >= soak_seconds )); then
+              promoted_stable_digest="${previous_testing_digest}"
+              echo "previous testing digest soaked ${soak_seconds}s; advancing stable to it"
+            else
+              echo "stable holds: previous testing digest has not soaked ${soak_seconds}s yet"
+              if [[ -z "${promoted_stable_digest}" ]]; then
+                promoted_stable_digest="${DESTINATION_DIGEST}"
+              fi
+            fi
+          fi
+          if [[ "${promoted_stable_digest}" != "${current_stable_digest}" ]]; then
+            skopeo copy --preserve-digests \
+              --src-authfile "${auth_file}" --dest-authfile "${auth_file}" \
+              "docker://${DEST_IMAGE}@${promoted_stable_digest}" \
+              "docker://${DEST_IMAGE}:stable"
+          fi
           stable_digest="$(skopeo inspect --authfile "${auth_file}" \
             --format '{{.Digest}}' "docker://${DEST_IMAGE}:stable")"
-          [[ "${stable_digest}" == "${DESTINATION_DIGEST}" ]]
-          # The testing channel tracks the same verified digest on
-          # every green run: it is the fast ring of the same image,
-          # not a separate build (see docs/update-channels.md).
+          [[ "${stable_digest}" == "${promoted_stable_digest}" ]]
+          printf 'stable_digest=%s\n' "${promoted_stable_digest}" >> "${GITHUB_OUTPUT:-/dev/null}"
+          # The testing channel is the fast ring of the same image, not
+          # a separate build (see docs/update-channels.md).
           skopeo copy --preserve-digests \
             --src-authfile "${auth_file}" --dest-authfile "${auth_file}" \
             "docker://${DEST_IMAGE}@${DESTINATION_DIGEST}" \
@@ -1277,12 +1349,14 @@ jobs:
         shell: bash --noprofile --norc -euo pipefail {0}
         env:
           DESTINATION_DIGEST: ${{ steps.build_destination.outputs.destination_digest }}
+          PROMOTED_STABLE_DIGEST: ${{ steps.promote_channels.outputs.stable_digest }}
         run: |
           [[ "${DESTINATION_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "${PROMOTED_STABLE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]
           DEST_IMAGE="ghcr.io/mrtrickdotorg/rowyn"
           stable_digest="$(skopeo inspect --no-creds \
             --format '{{.Digest}}' "docker://${DEST_IMAGE}:stable")"
-          [[ "${stable_digest}" == "${DESTINATION_DIGEST}" ]]
+          [[ "${stable_digest}" == "${PROMOTED_STABLE_DIGEST}" ]]
           testing_digest="$(skopeo inspect --no-creds \
             --format '{{.Digest}}' "docker://${DEST_IMAGE}:testing")"
           [[ "${testing_digest}" == "${DESTINATION_DIGEST}" ]]

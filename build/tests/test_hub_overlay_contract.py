@@ -267,6 +267,15 @@ class HubTestJob(unittest.TestCase):
                       "cargo test --locked rowyn_ -- --nocapture"):
             self.assertIn(token, workflow)
 
+    def test_ci_runs_pinned_source_python_tests_in_hub_job(self):
+        # The 37 ROWYN_TEST_UPSTREAM_REPO tests skip in the validate job
+        # by baseline design; hub-tests already clones and ports the
+        # pinned upstream, so the suite runs there for real.
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("Run pinned-source Python contract tests", workflow)
+        self.assertIn("ROWYN_TEST_UPSTREAM_REPO", workflow)
+        self.assertIn("rowyn_run_suite.py", workflow)
+
     def test_hub_tests_gate_signing_and_promotion(self):
         # A Hub regression that only ran in parallel would turn the run red
         # but still ship: sign needs build alone, so an unsigned image was

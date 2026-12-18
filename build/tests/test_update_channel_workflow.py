@@ -69,15 +69,20 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         self.assertIn("skopeo copy --preserve-digests", self.workflow_text)
         self.assertIn("DEST_IMAGE}@${DESTINATION_DIGEST}", self.workflow_text)
         self.assertIn('DEST_IMAGE}:stable', self.workflow_text)
-        # Pass 2 channels: the same verified digest is also tagged
-        # :testing inside the promote step (no extra registry login —
-        # the workflow-wide ghcr.io login count is pinned elsewhere).
+        # Channels: the new verified digest always lands on :testing
+        # inside the promote step (no extra registry login — the
+        # workflow-wide ghcr.io login count is pinned elsewhere), while
+        # :stable advances only to the previous testing digest after
+        # the soak period (see docs/update-channels.md).
         self.assertIn('DEST_IMAGE}:testing', self.workflow_text)
         promote_step = next(
             step for step in promote["steps"]
             if step["name"] == "Promote exact digest to destination stable")
         self.assertIn("docker://${DEST_IMAGE}:testing", promote_step["run"])
         self.assertIn("testing_digest", promote_step["run"])
+        self.assertIn("previous_testing_digest", promote_step["run"])
+        self.assertIn("ROWYN_STABLE_SOAK_SECONDS", promote_step["run"])
+        self.assertIn("promoted_stable_digest", promote_step["run"])
         verify_step = next(
             step for step in promote["steps"]
             if step["name"] == "Verify destination stable tag digest")
@@ -180,7 +185,11 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("ROWYN_DEST_GHCR_TOKEN", verify["env"])
         self.assertIn("skopeo inspect --no-creds", verify["run"])
-        self.assertIn('"${stable_digest}" == "${DESTINATION_DIGEST}"', verify["run"])
+        self.assertIn('"${stable_digest}" == "${PROMOTED_STABLE_DIGEST}"', verify["run"])
+        self.assertEqual(
+            verify["env"]["PROMOTED_STABLE_DIGEST"],
+            "${{ steps.promote_channels.outputs.stable_digest }}",
+        )
 
     def test_destination_keyless_verifier_passes_exact_github_identity_regexp(self):
         stage = self.workflow["jobs"]["promote"]
@@ -421,7 +430,10 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
             self.assertFalse(log.exists(), "signing must not run without the checked-in public key")
             self.assertIn("skopeo copy --preserve-digests", copy_step["run"])
 
-    def test_stable_digest_verification_compares_registry_tag_to_source_digest(self):
+    def test_stable_digest_verification_compares_registry_tag_to_promoted_digest(self):
+        # Stable no longer has to equal the new build digest: with the
+        # soak, it equals the digest the promote step decided stable
+        # advances (or holds) at, reported via step outputs.
         promote = self.workflow["jobs"]["promote"]
         verify_step = next(
             step for step in promote["steps"]
@@ -429,8 +441,9 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         )
         script = verify_step["run"]
         self.assertIn('stable_digest="$(skopeo inspect', script)
-        self.assertIn('"${DESTINATION_DIGEST}"', script)
-        self.assertRegex(script, r"\[\[ .*stable_digest.*==.*DESTINATION_DIGEST")
+        self.assertIn('"${PROMOTED_STABLE_DIGEST}"', script)
+        self.assertRegex(script, r"\[\[ .*stable_digest.*==.*PROMOTED_STABLE_DIGEST")
+        self.assertIn('"${testing_digest}" == "${DESTINATION_DIGEST}"', script)
 
 
 if __name__ == "__main__":
