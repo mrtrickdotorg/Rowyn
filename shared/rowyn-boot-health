@@ -12,8 +12,11 @@ Model
 -----
 The first boot of a deployment that has never been confirmed healthy runs a
 small, bounded set of local checks. A deployment that passes is recorded as
-known good and is never judged again: a later failure on a known-good image is
-environmental, not the image, so it must not count against it.
+known good. A known-good deployment is still rechecked every boot — ``/etc``
+survives an image update and user data drifts, so a previously good image
+can stop reaching the desktop — but that recheck is advisory only: the
+failure is recorded, never quarantined and never rolled back, because a
+previous deployment does not repair the drift.
 
 A deployment that fails accumulates one failure per boot. At the third
 failure it is quarantined and the machine is moved back with
@@ -22,6 +25,14 @@ are recorded per digest, and a quarantined digest is never a rollback
 destination, so two broken deployments cannot bounce the machine back and
 forth. Each digest gets at most two rollback attempts, the second only after a
 cooldown.
+
+If ``bootc status`` is unavailable or the booted deployment has no readable
+digest, the boot cannot be attributed to a deployment — but it is still
+judged by the checks, which need no bootc. Three consecutive unattributed
+failures trigger exactly one rollback attempt; a persisted flag stops a
+second one until a boot is attributable again, so an unattributed failure
+loop can never bounce the machine between deployments. A working desktop
+with a broken bootc CLI is recorded healthy and never rolls anything back.
 
 Checks cover only invariants the image owns. They never fail because a user
 stopped a service, unplugged a cable, or edited /etc: such a failure would
@@ -130,6 +141,8 @@ def empty_state() -> dict:
         "quarantined": {},
         "rollback": {},
         "last_boot": {},
+        "unattributed_failures": 0,
+        "unattributed_recovery_attempted": False,
     }
 
 
@@ -178,6 +191,12 @@ def load_state(cfg: Config) -> dict:
     last_boot = doc.get("last_boot")
     if isinstance(last_boot, dict):
         state["last_boot"] = last_boot
+    unattributed = doc.get("unattributed_failures")
+    if isinstance(unattributed, int) and unattributed >= 0:
+        state["unattributed_failures"] = unattributed
+    if isinstance(doc.get("unattributed_recovery_attempted"), bool):
+        state["unattributed_recovery_attempted"] = doc[
+            "unattributed_recovery_attempted"]
     return state
 
 
@@ -221,10 +240,10 @@ def state_lock(directory: str):
 def bootc_status(cfg: Config) -> dict | None:
     """The ``status`` object from ``bootc status --json``, or None.
 
-    None means Rowyn cannot judge this boot at all (bootc missing, broken, or
-    answering in an unknown shape). That is not treated as an unhealthy image:
-    rolling a working desktop back because a CLI broke is worse than waiting
-    for the next boot.
+    None means the boot cannot be attributed to a deployment (bootc missing,
+    broken, or answering in an unknown shape). The checks still judge the
+    boot — see ``judge_unattributed`` — so a working desktop is recorded
+    healthy and never rolled back just because a CLI broke.
     """
     try:
         result = subprocess.run(
@@ -598,22 +617,60 @@ def record_last_boot(state: dict, digest: str | None, healthy: bool | None,
     state["last_boot"] = entry
 
 
+def judge_unattributed(cfg: Config, state: dict, reason: str) -> int:
+    """Judge a boot with no attributable deployment by its checks alone.
+
+    Healthy unattributed boots reset the streak and roll nothing back.
+    Failed ones accumulate; at the threshold exactly one rollback is
+    attempted (recorded under the ``unknown`` key, which ``load_state``
+    drops as a non-digest) and the persisted attempted-flag bars another
+    until a boot is attributable again — the flag, not the per-digest
+    record, is the limiter here, so two deployments cannot bounce.
+    """
+    checks = run_checks(cfg)
+    failed = [check for check in checks if not check["ok"]]
+    if not failed:
+        state["unattributed_failures"] = 0
+        record_last_boot(state, None, True,
+                         reason + "; checks passed", checks)
+        log("boot is unattributed but its checks passed; nothing to roll back")
+        save_state(cfg, state)
+        return 0
+    count = state.get("unattributed_failures")
+    if not isinstance(count, int) or count < 0:
+        count = 0
+    count += 1
+    state["unattributed_failures"] = count
+    detail = "; ".join(f"{check['name']}: {check['detail']}" for check in failed)
+    record_last_boot(state, None, False, f"{reason}: {detail}", checks)
+    log(f"unattributed boot {count} of {FAILURE_THRESHOLD} failed its "
+        f"checks: {detail}")
+    if (count >= FAILURE_THRESHOLD
+            and not state.get("unattributed_recovery_attempted")):
+        state["unattributed_recovery_attempted"] = True
+        save_state(cfg, state)
+        log("attempting one unattributed rollback; bootc status is unavailable")
+        attempt_recovery(cfg, state, "unknown", {})
+    else:
+        save_state(cfg, state)
+    return 0
+
+
 def cmd_boot(cfg: Config) -> int:
     with state_lock(cfg.state_dir):
         state = load_state(cfg)
         status = bootc_status(cfg)
         if status is None:
-            log("bootc status is unavailable; this boot is not judged")
-            record_last_boot(state, None, None, "bootc status unavailable")
-            save_state(cfg, state)
-            return 0
+            return judge_unattributed(cfg, state, "bootc status unavailable")
         booted = status.get("booted")
         digest = deployment_digest(booted)
         if digest is None:
-            log("the booted deployment has no readable digest; not judging this boot")
-            record_last_boot(state, None, None, "booted deployment digest unavailable")
-            save_state(cfg, state)
-            return 0
+            return judge_unattributed(
+                cfg, state, "booted deployment digest unavailable")
+        # This boot is attributable again: a future unattributed episode
+        # gets its own single recovery attempt.
+        state["unattributed_failures"] = 0
+        state["unattributed_recovery_attempted"] = False
         if digest in state["quarantined"]:
             log(f"the booted deployment {digest} is quarantined")
             attempt_recovery(cfg, state, digest, status)

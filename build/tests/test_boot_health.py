@@ -284,6 +284,9 @@ class BootRecordingTests(unittest.TestCase):
         self.assertFalse(sb.rebooted())
 
     def test_missing_bootc_status_does_not_count_as_failure(self):
+        # Unattributed boots are judged by their checks: with a working
+        # desktop nothing counts against any deployment and nothing rolls
+        # back, however many times bootc status is unavailable.
         sb = Sandbox(self)
         sb.status_file.write_text("not json", encoding="utf-8")
         for _ in range(4):
@@ -292,15 +295,18 @@ class BootRecordingTests(unittest.TestCase):
         state = sb.load()
         self.assertEqual(state["failures"], {})
         self.assertNotIn(DIGEST, state["quarantined"])
-        self.assertIsNone(state["last_boot"]["healthy"])
+        self.assertTrue(state["last_boot"]["healthy"])
+        self.assertIn("bootc status unavailable", state["last_boot"]["reason"])
+        self.assertEqual(sb.rollbacks(), 0)
 
-    def test_boot_without_digest_is_unjudged(self):
+    def test_boot_without_digest_is_judged_by_checks(self):
         sb = Sandbox(self, status={"status": {"booted": {"image": {}}}})
         result = sb.run("boot")
         self.assertEqual(result.returncode, 0, result.stderr)
         state = sb.load()
         self.assertEqual(state["failures"], {})
-        self.assertIsNone(state["last_boot"]["healthy"])
+        self.assertTrue(state["last_boot"]["healthy"])
+        self.assertIn("digest unavailable", state["last_boot"]["reason"])
 
     def test_corrupt_state_is_preserved(self):
         sb = Sandbox(self)
@@ -320,6 +326,53 @@ class BootRecordingTests(unittest.TestCase):
         leftovers = [p.name for p in sb.state.iterdir()
                      if p.name.startswith(".boot-health-")]
         self.assertEqual(leftovers, [])
+
+
+class UnattributedBootTests(unittest.TestCase):
+    """No attributable deployment: checks still judge, rollback is one-shot."""
+
+    def _sandbox_without_status(self):
+        sb = Sandbox(self)
+        sb.status_file.write_text("not json\n", encoding="utf-8")
+        return sb
+
+    def test_healthy_unattributed_boot_rolls_nothing_back(self):
+        sb = self._sandbox_without_status()
+        result = sb.run("boot")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = sb.load()
+        self.assertTrue(state["last_boot"]["healthy"])
+        self.assertEqual(state["unattributed_failures"], 0)
+        self.assertEqual(sb.rollbacks(), 0)
+
+    def test_three_failed_unattributed_boots_attempt_one_rollback(self):
+        sb = self._sandbox_without_status()
+        for _ in range(3):
+            result = sb.run("boot", active="")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sb.rollbacks(), 1)
+        state = sb.load()
+        self.assertFalse(state["last_boot"]["healthy"])
+        self.assertIn("bootc status unavailable", state["last_boot"]["reason"])
+        self.assertTrue(state["unattributed_recovery_attempted"])
+        # The one-shot flag bars a second unattributed attempt, so two
+        # broken deployments cannot bounce through the unknown key.
+        for _ in range(3):
+            sb.run("boot", active="")
+        self.assertEqual(sb.rollbacks(), 1)
+
+    def test_attributable_boot_rearms_the_one_shot(self):
+        sb = self._sandbox_without_status()
+        for _ in range(3):
+            sb.run("boot", active="")
+        self.assertEqual(sb.rollbacks(), 1)
+        sb.status_file.write_text(json.dumps(status_document()), encoding="utf-8")
+        sb.run("boot")
+        self.assertFalse(sb.load()["unattributed_recovery_attempted"])
+        sb.status_file.write_text("not json\n", encoding="utf-8")
+        for _ in range(3):
+            sb.run("boot", active="")
+        self.assertEqual(sb.rollbacks(), 2)
 
 
 class CheckTests(unittest.TestCase):

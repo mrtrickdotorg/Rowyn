@@ -71,8 +71,13 @@ who stopped a service or unplugged a cable must not trigger a rollback: that
 failure would survive the rollback and could only create a reboot loop. The
 checks cover invariants the image owns.
 
-If `bootc status` itself is unavailable or answers in an unknown shape, the
-boot is recorded as unjudged rather than unhealthy, for the same reason.
+If `bootc status` itself is unavailable or the booted deployment has no
+readable digest, the boot cannot be attributed to a deployment — but it is
+still judged by the checks, which need no bootc. Three consecutive
+unattributed failures trigger exactly one rollback attempt; a persisted
+flag bars another until a boot is attributable again, so an unattributed
+loop cannot bounce the machine between deployments. A working desktop
+with a broken bootc CLI is recorded healthy and rolls nothing back.
 
 ## State
 
