@@ -18,9 +18,9 @@ class ReleaseReadinessExportTests(unittest.TestCase):
     def setUpClass(cls):
         if not UPSTREAM:
             raise unittest.SkipTest("set ROWYN_TEST_UPSTREAM_REPO for the complete pinned export")
-        cls.fixture = tempfile.TemporaryDirectory(
-            prefix="rowyn-release-readiness-", dir=os.environ.get("TMPDIR", str(Path.home() / ".hermes/cache/scratch"))
-        )
+        # tempfile honours TMPDIR on its own; never point at a developer's
+        # Hermes scratch directory, which does not exist on CI runners.
+        cls.fixture = tempfile.TemporaryDirectory(prefix="rowyn-release-readiness-")
         cls.addClassCleanup(cls.fixture.cleanup)
         cls.export = Path(cls.fixture.name) / "export"
         result = subprocess.run(
