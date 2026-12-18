@@ -33,8 +33,34 @@ test('the guided order is prepare, data, setup, review', () => {
 
 test('Start Menu names match whole program names, not prefixes inside other names', () => {
   const matched = m.matchWindowsApps(['Word', 'WordPerfect', 'STEAM', 'Visual Studio Code']);
-  assert.deepEqual(matched.map((entry) => entry.label), ['Microsoft Word', 'Steam']);
+  assert.deepEqual(matched.map((entry) => entry.label), ['Microsoft Word', 'Steam', 'Visual Studio Code']);
   assert.deepEqual(m.matchWindowsApps([]), []);
+});
+
+test('Adobe-class programs match honest alternatives, never a silent Windows claim', () => {
+  const matched = m.matchWindowsApps(['Adobe Photoshop 2024', 'Adobe Acrobat Reader', 'Premiere Pro']);
+  const byLabel = new Map(matched.map((entry) => [entry.label, entry]));
+  assert.equal(byLabel.get('Adobe Photoshop').alternative, 'GIMP (with honest limits)');
+  assert.match(byLabel.get('Adobe Photoshop').detail, /no Linux Photoshop/);
+  assert.equal(byLabel.get('Adobe Acrobat').alternative, 'Okular');
+  assert.equal(byLabel.get('Adobe Premiere Pro').alternative, 'Kdenlive');
+});
+
+test('unmatched names form the worklist and the summary carries them', () => {
+  const names = ['Word', 'Some Vertical App', 'STEAM', 'Mystery Tool'];
+  assert.deepEqual(m.unmatchedWindowsApps(names), ['Some Vertical App', 'Mystery Tool']);
+  assert.deepEqual(m.unmatchedWindowsApps([]), []);
+  const report = { profile: 'Pat', detail: '', categories: [] };
+  const text = m.buildMoveInSummary('/dev/sda1', report, m.matchWindowsApps(names), m.unmatchedWindowsApps(names));
+  assert.match(text, /Programs not recognised/);
+  assert.match(text, /Some Vertical App/);
+  assert.doesNotMatch(text, /Mystery Tool[\s\S]*Matched programs and Rowyn equivalents:\n[\s\S]*Mystery Tool/);
+});
+
+test('a detected Windows Steam library is recognised, not unmatched', () => {
+  assert.equal(m.hasWindowsSteamLibrary(['steam (windows library)']), true);
+  assert.equal(m.hasWindowsSteamLibrary(['Steam']), false);
+  assert.deepEqual(m.unmatchedWindowsApps(['Steam (Windows library)']), []);
 });
 
 test('the review summary states copies, skips, staged saves and what did not move', () => {

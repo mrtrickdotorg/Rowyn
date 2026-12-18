@@ -41,7 +41,7 @@ export const MIGRATE_CATEGORIES: MigrateCategory[] = [
   { key: 'downloads', label: 'Downloads', detail: 'Into Downloads → From Windows' },
   { key: 'music', label: 'Music', detail: 'Into Music → From Windows' },
   { key: 'videos', label: 'Videos', detail: 'Into Videos → From Windows' },
-  { key: 'bookmarks', label: 'Browser bookmarks', detail: 'Chrome/Edge bookmarks converted to an importable HTML file in Documents → Bookmarks; Firefox bookmark files copied as-is' },
+  { key: 'bookmarks', label: 'Browser bookmarks', detail: 'Chrome/Edge bookmarks converted to an importable HTML file in Documents → Bookmarks; Firefox bookmark files copied as-is, one set per profile' },
   { key: 'wallpaper', label: 'Wallpaper', detail: 'The current Windows wallpaper, copied to Pictures and applied when possible' },
   { key: 'stickynotes', label: 'Sticky Notes', detail: 'The notes notebook copied to Documents → From Windows → Sticky Notes as a file; no Linux app opens it directly' },
   { key: 'fonts', label: 'Your fonts', detail: 'Fonts you installed yourself, into ~/.local/share/fonts/From Windows (Windows’ own licensed fonts are not copied)' },
@@ -115,6 +115,15 @@ export const APP_ALTERNATIVES: AppAlternative[] = [
   { match: ['7-zip'], label: '7-Zip', alternative: 'Ark', detail: 'Shipped with KDE; opens 7z, zip, rar and more.', route: null, flatpak: null },
   { match: ['zoom'], label: 'Zoom', alternative: 'Zoom (Flatpak)', detail: 'Screen sharing needs the portal prompt the first time.', route: '/apps', flatpak: 'us.zoom.Zoom' },
   { match: ['teams'], label: 'Microsoft Teams', alternative: 'Microsoft Teams (web)', detail: 'Teams has no Linux client; the web app works in Brave.', route: '/work', flatpak: null },
+  { match: ['visual studio code', 'vscode'], label: 'Visual Studio Code', alternative: 'Visual Studio Code (Flatpak)', detail: 'Same editor and extensions; sign in to sync settings if you used it.', route: '/apps', flatpak: 'com.visualstudio.code' },
+  { match: ['slack'], label: 'Slack', alternative: 'Slack (Flatpak)', detail: 'Same workspace and sign-in.', route: '/apps', flatpak: 'com.slack.Slack' },
+  { match: ['bitwarden'], label: 'Bitwarden', alternative: 'Bitwarden (Flatpak)', detail: 'Sign in to your vault here — Move In never copies passwords, so this sign-in (or an export from the Windows app) is the migration path.', route: '/apps', flatpak: 'com.bitwarden.desktop' },
+  { match: ['photoshop', 'adobe photoshop'], label: 'Adobe Photoshop', alternative: 'GIMP (with honest limits)', detail: 'There is no Linux Photoshop. GIMP covers most photo work, but PSD fidelity, actions and plugins differ; work that must stay Photoshop-native belongs in Bottles or a Windows VM.', route: '/apps', flatpak: 'org.gimp.GIMP' },
+  { match: ['illustrator', 'adobe illustrator'], label: 'Adobe Illustrator', alternative: 'Inkscape', detail: 'Vector illustration for most everyday work; Illustrator files open imperfectly both ways.', route: '/apps', flatpak: 'org.inkscape.Inkscape' },
+  { match: ['premiere', 'adobe premiere'], label: 'Adobe Premiere Pro', alternative: 'Kdenlive', detail: 'Video editing for typical cuts and exports; complex Premiere projects do not carry over.', route: '/apps', flatpak: 'org.kde.kdenlive' },
+  { match: ['lightroom', 'adobe lightroom'], label: 'Adobe Lightroom', alternative: 'Darktable', detail: 'Raw development and cataloguing; your Lightroom adjustments and presets do not transfer.', route: '/apps', flatpak: 'org.darktable.Darktable' },
+  { match: ['acrobat', 'adobe acrobat'], label: 'Adobe Acrobat', alternative: 'Okular', detail: 'Reads and annotates PDFs; certified signatures and some forms may not behave identically.', route: '/apps', flatpak: 'org.kde.okular' },
+  { match: ['audition', 'adobe audition'], label: 'Adobe Audition', alternative: 'Audacity', detail: 'Audio recording and edits; multitrack sessions do not carry over.', route: '/apps', flatpak: 'org.audacityteam.Audacity' },
 ];
 
 /**
@@ -122,16 +131,42 @@ export const APP_ALTERNATIVES: AppAlternative[] = [
  * name or by the fragment followed by a separator, so “Word” matches while
  * “WordPerfect” does not match “Word”.
  */
+function nameMatches(entry: AppAlternative, normalizedName: string): boolean {
+  return entry.match.some((fragment) =>
+    normalizedName === fragment
+    || normalizedName.startsWith(`${fragment} `)
+    || normalizedName.startsWith(`${fragment} -`));
+}
+
 export function matchWindowsApps(names: string[]): AppAlternative[] {
   const normalized = names.map((name) => name.trim().toLowerCase());
   const matched: AppAlternative[] = [];
   for (const entry of APP_ALTERNATIVES) {
-    const hit = normalized.some((name) =>
-      entry.match.some((fragment) =>
-        name === fragment || name.startsWith(`${fragment} `) || name.startsWith(`${fragment} -`)));
+    const hit = normalized.some((name) => nameMatches(entry, name));
     if (hit && !matched.some((existing) => existing.label === entry.label)) matched.push(entry);
   }
   return matched;
+}
+
+/** Shortcut names no table entry recognises — the user's own worklist. */
+export function unmatchedWindowsApps(names: string[]): string[] {
+  return names.filter((name) => {
+    const normalized = name.trim().toLowerCase();
+    return normalized.length > 0
+      && !APP_ALTERNATIVES.some((entry) => nameMatches(entry, normalized));
+  });
+}
+
+/**
+ * The backend adds this pseudo-name when a Windows Steam library
+ * (`steamapps/libraryfolders.vdf`) exists on the installation, so the
+ * page can point at Play even when no Steam shortcut was scanned.
+ */
+export const WINDOWS_STEAM_LIBRARY_NAME = 'Steam (Windows library)';
+
+export function hasWindowsSteamLibrary(names: string[]): boolean {
+  return names.some((name) => name.trim().toLowerCase()
+    === WINDOWS_STEAM_LIBRARY_NAME.toLowerCase());
 }
 
 const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
@@ -168,7 +203,7 @@ export function stagedSaveLocation(profile: string): string {
  * was copied, what was skipped, and what still needs a manual step, so
  * the list survives after the page is closed.
  */
-export function buildMoveInSummary(device: string, report: ImportReport, apps: AppAlternative[]): string {
+export function buildMoveInSummary(device: string, report: ImportReport, apps: AppAlternative[], unmatched: string[] = []): string {
   const lines = [
     'Rowyn Move In summary',
     `Windows installation: ${device}`,
@@ -202,6 +237,10 @@ export function buildMoveInSummary(device: string, report: ImportReport, apps: A
     for (const app of apps) lines.push(`  ${app.label} → ${app.alternative}`);
   } else {
     lines.push('  no recognised programs (the Start Menu scan was not run, or found none)');
+  }
+  if (unmatched.length) {
+    lines.push('', 'Programs not recognised (search for each by name on the Apps page):');
+    for (const name of unmatched) lines.push(`  ${name}`);
   }
   lines.push(
     '',

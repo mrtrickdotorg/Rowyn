@@ -423,6 +423,9 @@ fn import_bookmarks(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
     let profiles_dir = profile_root.join("AppData/Roaming/Mozilla/Firefox/Profiles");
     if let Ok(entries) = std::fs::read_dir(&profiles_dir) {
         for entry in entries.flatten() {
+            // One destination set per profile: a single shared name made
+            // every profile after the first collide and skip silently.
+            let profile_name = entry.file_name().to_string_lossy().into_owned();
             for file in ["bookmarks.html", "places.sqlite"] {
                 let source = entry.path().join(file);
                 if source.is_file() {
@@ -430,7 +433,11 @@ fn import_bookmarks(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
                         stats.fail(format!("could not create {}: {error}", destination_dir.display()));
                         continue;
                     }
-                    copy_one(&source, &destination_dir.join(format!("Firefox-{file}")), stats);
+                    copy_one(
+                        &source,
+                        &destination_dir.join(format!("Firefox-{profile_name}-{file}")),
+                        stats,
+                    );
                 }
             }
         }
@@ -749,6 +756,18 @@ fn start_menu_names(mountpoint: &Path) -> Vec<String> {
             0,
             &mut names,
         );
+    }
+    // A Windows Steam library is evidence the Start Menu may not show
+    // (Steam itself might only be a shortcut away). Report it as a
+    // pseudo-name so the page can point at Play's Proton checks.
+    for library in [
+        "Program Files (x86)/Steam/steamapps/libraryfolders.vdf",
+        "Program Files/Steam/steamapps/libraryfolders.vdf",
+    ] {
+        if mountpoint.join(library).is_file() {
+            names.push("Steam (Windows library)".to_string());
+            break;
+        }
     }
     names.sort_by_key(|name| name.to_ascii_lowercase());
     names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));

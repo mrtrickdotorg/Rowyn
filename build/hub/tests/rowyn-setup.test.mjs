@@ -54,7 +54,7 @@ test('invalid IDs are ignored and component mount has no completion side effects
 });
 
 test('checklist links name existing application routes only', () => {
-  const routes = ['/apps', '/updates', '/development', '/diagnostics', '/backups'];
+  const routes = ['/windows-move-in', '/apps', '/updates', '/development', '/diagnostics', '/backups'];
   assert.deepEqual(model.CHECKLIST_ITEMS.map(item => item.route), routes);
   assert.equal(new Set(model.CHECKLIST_ITEMS.map(item => item.route)).size, model.CHECKLIST_ITEMS.length);
 });

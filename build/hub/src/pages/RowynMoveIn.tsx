@@ -15,6 +15,8 @@ import {
   buildMoveInSummary,
   categorySummary,
   matchWindowsApps,
+  unmatchedWindowsApps,
+  hasWindowsSteamLibrary,
   stagedSaveLocation,
   type AppAlternative,
   type ImportReport,
@@ -151,8 +153,9 @@ export function MoveIn() {
         if (!mountedInstall?.mountpoint) return 'Mount a Windows installation first.';
         const names = await rowynMigrateApps(mountedInstall.mountpoint);
         setApps(names);
-        setMatched(matchWindowsApps(names));
-        const hits = matchWindowsApps(names).length;
+        const recognised = matchWindowsApps(names);
+        setMatched(recognised);
+        const hits = recognised.length;
         return names.length
           ? `Read ${names.length} shortcut name(s); ${hits} match a known Rowyn equivalent.`
           : 'No Start Menu shortcuts were readable on this installation.';
@@ -169,6 +172,12 @@ export function MoveIn() {
           </div>
         </article>)}
         {matched.length > 0 && matched.length < APP_ALTERNATIVES.length && <p className="card-copy">The table covers the programs converts ask about most; anything else is found by name on the Apps page.</p>}
+        {hasWindowsSteamLibrary(apps) && <p className="card-copy">A <strong>Windows Steam library</strong> was detected on this installation. Install Steam on the Play page, add that library folder there, and check each title’s Proton verdict before deleting anything — and back up saves that live only in AppData with Ludusavi first.</p>}
+        {unmatchedWindowsApps(apps).length > 0 && <section>
+          <h3>Not recognised yet</h3>
+          <p className="card-copy">These Start Menu names have no known Rowyn equivalent in the table. Search for each one by name on the Apps page — the list is saved in the Review summary too.</p>
+          <ul className="card-copy">{unmatchedWindowsApps(apps).map((name) => <li key={name}>{name}</li>)}</ul>
+        </section>}
       </section>}
       {apps && apps.length === 0 && <p className="card-copy">No Start Menu shortcuts were readable — the Apps page searches by name.</p>}
       <section>
@@ -199,7 +208,7 @@ export function MoveIn() {
         {report.categories.some((category) => category.category === 'stickynotes' && category.copied_files) && <p className="card-copy">Sticky Notes was copied as a notebook file for reference; no Linux app opens it directly.</p>}
         {report.categories.some((category) => category.category === 'fonts' && category.copied_files) && <p className="card-copy">Your fonts were copied to <code>~/.local/share/fonts/From Windows</code> and the font cache was refreshed. Windows’ own licensed fonts are not copied.</p>}
         <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Saving the summary…', async () => {
-          const text = buildMoveInSummary(mountedInstall?.device ?? 'unknown device', report, matched);
+          const text = buildMoveInSummary(mountedInstall?.device ?? 'unknown device', report, matched, apps ? unmatchedWindowsApps(apps) : []);
           return rowynMigrateSummary(text);
         })}>Save summary to Downloads</button></div>
       </> : <p className="card-copy">Nothing has been imported yet. Bring your files on the previous step and the report will appear here.</p>}

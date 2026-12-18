@@ -1,5 +1,6 @@
 export const CHECKLIST_VERSION = 1;
 export const CHECKLIST_ITEMS = [
+  { id: 'movein', label: 'Move in from Windows', route: '/windows-move-in' },
   { id: 'apps', label: 'Explore Apps', route: '/apps' },
   { id: 'updates', label: 'Check Updates', route: '/updates' },
   { id: 'development', label: 'Set up Development', route: '/development' },
