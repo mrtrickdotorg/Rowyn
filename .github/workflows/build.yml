@@ -1066,7 +1066,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
-      contents: read
+      # Annotated refs record when each verified digest first entered
+      # :testing; this timestamp must persist across workflow runs.
+      contents: write
       packages: write
       id-token: write
     outputs:
@@ -1263,6 +1265,7 @@ jobs:
           DESTINATION_DIGEST: ${{ steps.build_destination.outputs.destination_digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USERNAME: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
           # How long a digest must sit on :testing before :stable may
           # advance to it (48h). See docs/update-channels.md.
           ROWYN_STABLE_SOAK_SECONDS: "172800"
@@ -1277,45 +1280,90 @@ jobs:
             --authfile "${auth_file}" \
             --username "${GHCR_USERNAME}" \
             --password-stdin ghcr.io
-          # Channel soak: :testing always takes the new verified digest
-          # at once, but :stable may only advance to the digest that
-          # has already sat on :testing for the soak period — read
-          # before :testing is overwritten. Both tags carry the same
-          # signed derivative digest, so advancing stable to the
-          # previous testing digest needs no re-signing. With no
-          # previous testing digest (first promotion) both channels
-          # are established from this digest.
+          # Image Created is fixed for reproducible builds. Persist soak
+          # start in an annotated Git tag keyed by digest instead.
           soak_seconds="${ROWYN_STABLE_SOAK_SECONDS:-172800}"
           [[ "${soak_seconds}" =~ ^[0-9]+$ ]]
-          previous_testing_digest=""
-          previous_testing_created=""
-          if previous_testing_digest="$(skopeo inspect --authfile "${auth_file}" \
-               --format '{{.Digest}}' "docker://${DEST_IMAGE}:testing" 2>/dev/null)" \
-             && [[ "${previous_testing_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            previous_testing_created="$(skopeo inspect --authfile "${auth_file}" \
-              --format '{{.Created}}' "docker://${DEST_IMAGE}:testing" 2>/dev/null)" || previous_testing_created=""
-          else
-            previous_testing_digest=""
-          fi
-          current_stable_digest=""
-          if current_stable_digest="$(skopeo inspect --authfile "${auth_file}" \
-               --format '{{.Digest}}' "docker://${DEST_IMAGE}:stable" 2>/dev/null)" \
-             && [[ "${current_stable_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            :
-          else
-            current_stable_digest=""
-          fi
+          api_root="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          api_headers=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json")
+          api_get() {
+            local path="$1" response="$2" status
+            status="$(curl -sS -o "${response}" -w '%{http_code}' \
+              "${api_headers[@]}" "${api_root}/${path}")"
+            case "${status}" in
+              200) return 0 ;;
+              404) return 4 ;;
+              *) echo "GitHub API GET ${path} failed with HTTP ${status}" >&2; return 1 ;;
+            esac
+          }
+          ensure_soak_started() {
+            local digest="$1" tag ref_file tag_file tag_object tagger_date status
+            tag="rowyn-testing-since-${digest#sha256:}"
+            ref_file="${RUNNER_TEMP}/rowyn-soak-ref.json"
+            tag_file="${RUNNER_TEMP}/rowyn-soak-tag.json"
+            if api_get "git/ref/tags/${tag}" "${ref_file}"; then
+              tag_object="$(jq -er '.object.sha' "${ref_file}")"
+              api_get "git/tags/${tag_object}" "${tag_file}"
+              date -u -d "$(jq -er '.tagger.date' "${tag_file}")" +%s
+              return
+            else
+              status=$?
+              [[ "${status}" -eq 4 ]] || return "${status}"
+            fi
+            # Legacy testing digests without a record begin their soak now.
+            tagger_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            tag_file="${RUNNER_TEMP}/rowyn-soak-create.json"
+            jq -n --arg tag "${tag}" --arg object "${GITHUB_SHA}" \
+              --arg date "${tagger_date}" \
+              '{tag:$tag,message:("Rowyn testing soak start for " + $tag),object:$object,type:"commit",tagger:{name:"Rowyn CI",email:"github-actions[bot]@users.noreply.github.com",date:$date}}' \
+              > "${tag_file}"
+            curl -fsS -X POST "${api_root}/git/tags" "${api_headers[@]}" \
+              -H "Content-Type: application/json" --data-binary @"${tag_file}" \
+              > "${tag_file}.response"
+            tag_object="$(jq -er '.sha' "${tag_file}.response")"
+            jq -n --arg ref "refs/tags/${tag}" --arg sha "${tag_object}" \
+              '{ref:$ref,sha:$sha}' > "${tag_file}.ref"
+            status="$(curl -sS -o "${ref_file}" -w '%{http_code}' \
+              -X POST "${api_root}/git/refs" "${api_headers[@]}" \
+              -H "Content-Type: application/json" --data-binary @"${tag_file}.ref")"
+            if [[ "${status}" == 201 ]]; then
+              date -u -d "${tagger_date}" +%s
+            elif [[ "${status}" == 422 ]] && api_get "git/ref/tags/${tag}" "${ref_file}"; then
+              tag_object="$(jq -er '.object.sha' "${ref_file}")"
+              api_get "git/tags/${tag_object}" "${tag_file}.existing"
+              date -u -d "$(jq -er '.tagger.date' "${tag_file}.existing")" +%s
+            else
+              echo "Could not persist soak start ref ${tag} (HTTP ${status})" >&2
+              return 1
+            fi
+          }
+          inspect_tag_digest() {
+            local tag="$1" output
+            if output="$(skopeo inspect --authfile "${auth_file}" \
+                 --format '{{.Digest}}' "docker://${DEST_IMAGE}:${tag}" 2>&1)"; then
+              [[ "${output}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+                echo "Invalid digest returned for :${tag}: ${output}" >&2
+                return 1
+              }
+              printf '%s' "${output}"
+            elif grep -Eqi 'status code 404|manifest unknown|name unknown' <<< "${output}"; then
+              printf ''
+            else
+              echo "Could not inspect :${tag}; refusing channel promotion: ${output}" >&2
+              return 1
+            fi
+          }
+          previous_testing_digest="$(inspect_tag_digest testing)"
+          current_stable_digest="$(inspect_tag_digest stable)"
           promoted_stable_digest="${current_stable_digest}"
           if [[ -z "${previous_testing_digest}" ]]; then
             echo "no previous testing digest; establishing both channels from this digest"
             promoted_stable_digest="${DESTINATION_DIGEST}"
           else
-            previous_epoch=0
-            if [[ -n "${previous_testing_created}" ]]; then
-              previous_epoch="$(date -u -d "${previous_testing_created}" +%s 2>/dev/null)" || previous_epoch=0
-            fi
+            [[ "${previous_testing_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+            previous_epoch="$(ensure_soak_started "${previous_testing_digest}")"
             now_epoch="$(date -u +%s)"
-            if (( previous_epoch > 0 && now_epoch - previous_epoch >= soak_seconds )); then
+            if (( now_epoch >= previous_epoch && now_epoch - previous_epoch >= soak_seconds )); then
               promoted_stable_digest="${previous_testing_digest}"
               echo "previous testing digest soaked ${soak_seconds}s; advancing stable to it"
             else
@@ -1344,6 +1392,9 @@ jobs:
           testing_digest="$(skopeo inspect --authfile "${auth_file}" \
             --format '{{.Digest}}' "docker://${DEST_IMAGE}:testing")"
           [[ "${testing_digest}" == "${DESTINATION_DIGEST}" ]]
+          # Start the timer only after :testing is verified at this digest.
+          # If publishing the testing tag failed, no soak time is banked.
+          ensure_soak_started "${DESTINATION_DIGEST}" >/dev/null
 
       - name: Verify destination stable tag digest
         shell: bash --noprofile --norc -euo pipefail {0}

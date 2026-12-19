@@ -40,7 +40,7 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         self.assertEqual(set(promote["needs"]), {"build", "sign"})
         self.assertEqual(
             promote["permissions"],
-            {"contents": "read", "packages": "write", "id-token": "write"},
+            {"contents": "write", "packages": "write", "id-token": "write"},
         )
 
         names = [step["name"] for step in promote["steps"]]
@@ -83,6 +83,18 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         self.assertIn("previous_testing_digest", promote_step["run"])
         self.assertIn("ROWYN_STABLE_SOAK_SECONDS", promote_step["run"])
         self.assertIn("promoted_stable_digest", promote_step["run"])
+        self.assertIn("ensure_soak_started", promote_step["run"])
+        self.assertNotIn("{{.Created}}", promote_step["run"])
+        self.assertIn("rowyn-testing-since-", promote_step["run"])
+        self.assertIn("contents", promote["permissions"])
+        self.assertEqual(promote["permissions"]["contents"], "write")
+        self.assertIn("GH_TOKEN", promote_step["env"])
+        self.assertIn("Could not inspect", promote_step["run"])
+        self.assertIn("manifest unknown", promote_step["run"])
+        self.assertLess(
+            promote_step["run"].index('"${testing_digest}" == "${DESTINATION_DIGEST}"'),
+            promote_step["run"].rindex('ensure_soak_started "${DESTINATION_DIGEST}"'),
+        )
         verify_step = next(
             step for step in promote["steps"]
             if step["name"] == "Verify destination stable tag digest")
@@ -95,7 +107,7 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
         self.assertEqual(set(stage["needs"]), {"build", "sign"})
         self.assertEqual(
             stage["permissions"],
-            {"contents": "read", "packages": "write", "id-token": "write"},
+            {"contents": "write", "packages": "write", "id-token": "write"},
         )
         # sign and promote share one release gate; only build adds the
         # image-input condition, and a skipped build skips them through
@@ -265,7 +277,9 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
             if step["name"] == "Promote exact digest to destination stable"
         )
         guard_script = guard_step["run"]
-        copy_script = copy_step["run"]
+        # Exercise the stale-main guard independently of the channel
+        # promotion's registry and GitHub API calls.
+        copy_script = 'echo "skopeo copy" >> "$TEST_LOG"'
         self.assertIn("GH_TOKEN", guard_step["env"])
         self.assertIn("gh api", guard_script)
         self.assertIn("git/ref/heads/main", guard_script)
@@ -335,6 +349,51 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
                     calls = log.read_text(encoding="utf-8") if log.exists() else ""
                     self.assertIn("gh api", calls)
                     self.assertEqual("skopeo copy" in calls, should_copy)
+
+    def test_promotion_fails_closed_on_registry_inspection_errors(self):
+        promote = self.workflow["jobs"]["promote"]
+        step = next(
+            item for item in promote["steps"]
+            if item["name"] == "Promote exact digest to destination stable"
+        )
+        with tempfile.TemporaryDirectory(prefix="rowyn-channel-inspect-") as temp:
+            temp = Path(temp)
+            fake_bin = temp / "bin"
+            fake_bin.mkdir()
+            skopeo = fake_bin / "skopeo"
+            skopeo.write_text(
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                "  login) exit 0 ;;\n"
+                "  inspect) echo 'temporary registry outage' >&2; exit 1 ;;\n"
+                "  copy) echo copy >> \"$TEST_LOG\"; exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            skopeo.chmod(0o755)
+            log = temp / "calls.log"
+            env = {
+                "PATH": f"{fake_bin}:/usr/bin:/bin",
+                "TEST_LOG": str(log),
+                "DESTINATION_DIGEST": DIGEST,
+                "GHCR_TOKEN": "token",
+                "GHCR_USERNAME": "actor",
+                "GH_TOKEN": "token",
+                "GITHUB_REPOSITORY": "mrtrickdotorg/Rowyn",
+                "GITHUB_SHA": "b" * 40,
+                "RUNNER_TEMP": str(temp),
+                "ROWYN_STABLE_SOAK_SECONDS": "10",
+            }
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", step["run"]],
+                cwd=temp,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("refusing channel promotion", result.stderr)
+            self.assertFalse(log.exists(), "registry errors must not move either channel")
 
     def test_keyless_signing_remains_identity_bound_and_uses_oidc(self):
         sign = self.workflow["jobs"]["sign"]

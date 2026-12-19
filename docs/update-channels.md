@@ -19,8 +19,14 @@ earlier.
 testing for at least 48 hours** (`ROWYN_STABLE_SOAK_SECONDS` in
 `.github/workflows/build.yml`). Every green build moves testing to
 the new digest immediately; the promote job then moves stable to
-the *previous* testing digest once that digest's build timestamp
-is at least 48 hours old. Until then stable holds exactly where it
+the *previous* testing digest once its recorded testing-entry time
+is at least 48 hours old. The time is kept in a digest-keyed,
+annotated Git tag (`rowyn-testing-since-<digest>`), not the image's
+`Created` timestamp: image timestamps are fixed to keep builds
+reproducible. A digest with no existing timer starts its soak at the
+current promotion, so legacy state and missing records fail safe.
+Registry inspection errors other than a confirmed missing tag stop
+promotion. Until the soak completes stable holds exactly where it
 was. The first promotion ever (no previous testing digest)
 establishes both channels from the same digest.
 
