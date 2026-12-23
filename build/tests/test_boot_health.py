@@ -2,6 +2,7 @@
 """Boot-health gating: state machine, checks, downgrade guard, wiring."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,10 @@ if [ "$1" = "is-active" ]; then
   esac
   exit 3
 fi
-if [ "$1" = "reboot" ]; then echo reboot >> "$REBOOT_LOG"; exit 0; fi
+if [ "$1" = "reboot" ]; then
+  if [ "${REBOOT_RC:-0}" = 0 ]; then echo reboot >> "$REBOOT_LOG"; fi
+  exit "${REBOOT_RC:-0}"
+fi
 exit 0
 """
 
@@ -101,6 +105,7 @@ class Sandbox:
         self.state = self.dir / "state"
         self.bootc_log = self.dir / "bootc.log"
         self.reboot_log = self.dir / "reboot.log"
+        self.bootc_lock = self.dir / "bootc.lock"
         self.status_file = self.dir / "status.json"
         self.status_file.write_text(json.dumps(status or status_document()))
         self.os_release = self.dir / "os-release"
@@ -147,6 +152,8 @@ class Sandbox:
             "ROWYN_BOOT_HEALTH_DESKTOP_GRACE": "0",
             "ROWYN_BOOT_HEALTH_REBOOT_CMD": f"{self.systemctl} reboot",
             "ROWYN_BOOT_HEALTH_NO_REBOOT": "1",
+            "ROWYN_BOOTC_LOCK": str(self.bootc_lock),
+            "REBOOT_RC": "0",
             "BOOTC_STATUS": str(self.status_file),
             "BOOTC_LOG": str(self.bootc_log),
             "REBOOT_LOG": str(self.reboot_log),
@@ -281,6 +288,45 @@ class BootRecordingTests(unittest.TestCase):
             sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
         state = sb.load()
         self.assertIn("exited 1", state["rollback"][DIGEST]["last_error"])
+        self.assertFalse(sb.rebooted())
+
+    def test_rollback_waits_for_the_bootc_deployment_lock(self):
+        sb = Sandbox(self, active="")
+        for _ in range(2):
+            sb.run("boot")
+        fd = os.open(sb.bootc_lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            state = sb.load()
+            self.assertEqual(sb.rollbacks(), 0)
+            record = state["rollback"][DIGEST]
+            self.assertEqual(record["attempts"], 0)
+            self.assertIn("lock", record["last_error"])
+            self.assertFalse(sb.rebooted())
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+        result = sb.run("boot", extra={"ROWYN_BOOT_HEALTH_NO_REBOOT": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sb.rollbacks(), 1)
+        self.assertEqual(sb.load()["rollback"][DIGEST]["attempts"], 1)
+        self.assertTrue(sb.rebooted())
+
+    def test_reboot_failure_is_recorded_after_a_successful_rollback(self):
+        sb = Sandbox(self, active="")
+        for _ in range(2):
+            sb.run("boot")
+        result = sb.run("boot", extra={
+            "ROWYN_BOOT_HEALTH_NO_REBOOT": "", "REBOOT_RC": "1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = sb.load()
+        self.assertEqual(sb.rollbacks(), 1)
+        record = state["rollback"][DIGEST]
+        self.assertIsNotNone(record["succeeded_at"])
+        self.assertIn("reboot", record["last_error"])
+        self.assertIn("exited 1", record["last_error"])
         self.assertFalse(sb.rebooted())
 
     def test_missing_bootc_status_does_not_count_as_failure(self):

@@ -24,7 +24,11 @@ failure it is quarantined and the machine is moved back with
 are recorded per digest, and a quarantined digest is never a rollback
 destination, so two broken deployments cannot bounce the machine back and
 forth. Each digest gets at most two rollback attempts, the second only after a
-cooldown.
+cooldown. The rollback takes the shared ``/run/rowyn-bootc.lock`` that the
+staging helpers hold, so it cannot interleave with another deployment change;
+a busy lock defers the attempt without spending one. The recovery is only
+recorded as complete once the reboot command succeeds — a failed reboot is
+recorded in the rollback entry instead of being reported as a clean recovery.
 
 If ``bootc status`` is unavailable or the booted deployment has no readable
 digest, the boot cannot be attributed to a deployment — but it is still
@@ -106,6 +110,7 @@ class Config:
             os.environ.get("ROWYN_BOOT_HEALTH_KERNEL_RELEASE") or platform.release())
         self.desktop_grace = _int_env("ROWYN_BOOT_HEALTH_DESKTOP_GRACE", 90, 600)
         self.no_reboot = os.environ.get("ROWYN_BOOT_HEALTH_NO_REBOOT", "") == "1"
+        self.bootc_lock = os.environ.get("ROWYN_BOOTC_LOCK", "/run/rowyn-bootc.lock")
         reboot = os.environ.get("ROWYN_BOOT_HEALTH_REBOOT_CMD", "")
         self.reboot_cmd = shlex.split(reboot) if reboot else [self.systemctl, "reboot"]
 
@@ -545,15 +550,44 @@ def quarantine(state: dict, digest: str, reason: str, detail: str,
     state["quarantined"][digest] = record
 
 
-def request_reboot(cfg: Config) -> None:
+def request_reboot(cfg: Config) -> tuple[bool, str | None]:
+    """Ask the system to reboot; report whether the request succeeded."""
     if cfg.no_reboot:
         log("reboot suppressed by ROWYN_BOOT_HEALTH_NO_REBOOT=1")
-        return
+        return True, None
     try:
-        subprocess.run(cfg.reboot_cmd, timeout=60,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = subprocess.run(cfg.reboot_cmd, timeout=60,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as error:
         log(f"could not request a reboot: {error}")
+        return False, str(error) or error.__class__.__name__
+    if result.returncode != 0:
+        error = f"{cfg.reboot_cmd[0]} exited {result.returncode}"
+        log(f"could not request a reboot: {error}")
+        return False, error
+    return True, None
+
+
+def acquire_bootc_lock(cfg: Config) -> tuple[int | None, str | None]:
+    """Take the shared bootc deployment lock for a rollback, or explain why not.
+
+    rowyn-safe-upgrade.sh and rowyn-bootc-guard.sh hold this same flock around
+    every deployment-changing bootc operation, so a rollback must take it too
+    or the two can interleave.
+    """
+    try:
+        fd = os.open(cfg.bootc_lock, os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError as error:
+        return None, f"cannot open the bootc lock {cfg.bootc_lock}: {error}"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None, f"the bootc deployment lock {cfg.bootc_lock} is busy"
+    except OSError as error:
+        os.close(fd)
+        return None, f"cannot take the bootc lock {cfg.bootc_lock}: {error}"
+    return fd, None
 
 
 def attempt_recovery(cfg: Config, state: dict, digest: str, status: dict) -> None:
@@ -580,28 +614,42 @@ def attempt_recovery(cfg: Config, state: dict, digest: str, status: dict) -> Non
         save_state(cfg, state)
         log("not rolling back: the only rollback deployment is quarantined")
         return
-    record["attempts"] = attempts + 1
-    record["last_attempt_at"] = iso(utc_now())
-    try:
-        result = subprocess.run(
-            [cfg.bootc, "rollback"],
-            capture_output=True, text=True, timeout=ROLLBACK_TIMEOUT_SECONDS)
-        ok = result.returncode == 0
-        error = None if ok else (
-            result.stderr.strip() or f"bootc rollback exited {result.returncode}")
-    except (OSError, subprocess.SubprocessError) as failure:
-        ok = False
-        error = str(failure) or failure.__class__.__name__
-    if not ok:
-        record["last_error"] = str(error)[:500]
+    lock_fd, lock_error = acquire_bootc_lock(cfg)
+    if lock_fd is None:
+        record["last_error"] = str(lock_error)[:500]
         save_state(cfg, state)
-        log(f"bootc rollback failed: {record['last_error']}")
+        log(f"not rolling back: {lock_error}")
         return
-    record["succeeded_at"] = iso(utc_now())
-    record["last_error"] = None
-    save_state(cfg, state)
-    log("rolled back to the previous deployment; rebooting")
-    request_reboot(cfg)
+    try:
+        record["attempts"] = attempts + 1
+        record["last_attempt_at"] = iso(utc_now())
+        try:
+            result = subprocess.run(
+                [cfg.bootc, "rollback"],
+                capture_output=True, text=True, timeout=ROLLBACK_TIMEOUT_SECONDS)
+            ok = result.returncode == 0
+            error = None if ok else (
+                result.stderr.strip() or f"bootc rollback exited {result.returncode}")
+        except (OSError, subprocess.SubprocessError) as failure:
+            ok = False
+            error = str(failure) or failure.__class__.__name__
+        if not ok:
+            record["last_error"] = str(error)[:500]
+            save_state(cfg, state)
+            log(f"bootc rollback failed: {record['last_error']}")
+            return
+        record["succeeded_at"] = iso(utc_now())
+        record["last_error"] = None
+        save_state(cfg, state)
+        log("rolled back to the previous deployment; rebooting")
+        rebooted, reboot_error = request_reboot(cfg)
+        if not rebooted:
+            record["last_error"] = (
+                f"rolled back, but the reboot request failed: {reboot_error}"[:500])
+            save_state(cfg, state)
+            log(f"rolled back, but the reboot request failed: {reboot_error}")
+    finally:
+        os.close(lock_fd)
 
 
 def record_last_boot(state: dict, digest: str | None, healthy: bool | None,

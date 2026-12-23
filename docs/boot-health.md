@@ -58,7 +58,11 @@ Two guards, both recorded per digest in the state file:
   10-minute cooldown.
 
 So a rollback target that is itself broken cannot send the machine back to the
-digest that triggered the rollback, and a failed `bootc rollback` is recorded
+digest that triggered the rollback. `bootc rollback` takes the shared
+`/run/rowyn-bootc.lock` that the staging helpers hold; a busy lock defers the
+attempt without spending one. When the rollback succeeds but the reboot request
+fails, the rollback entry's `last_error` records that instead of reporting a
+clean recovery, and a failed `bootc rollback` is recorded
 with its error instead of retrying forever. If both deployments are unusable
 the machine stays put and says so.
 
