@@ -203,16 +203,22 @@ jobs:
         run: |
           # A push that only touched build/tests/** still validates here, but
           # the image job was skipped, so there is no signed image to wrap.
-          # Fail open: any doubt keeps the previous behaviour (build the ISO).
+          # Fail closed: if the upstream image job's conclusion cannot be
+          # determined, fail this job with an explicit error instead of
+          # finishing green with the ISO job silently skipped.
           image_build=success
           if [[ "${EVENT_NAME}" == "workflow_run" ]]; then
-            image_build=unknown
+            image_build=""
             if [[ "${UPSTREAM_RUN_ID}" =~ ^[0-9]+$ ]] \
                && payload="$(curl -fsS --retry 3 --retry-delay 5 \
                     -H "Authorization: Bearer ${GH_TOKEN}" \
                     -H 'Accept: application/vnd.github+json' \
                     "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/jobs?per_page=100")"; then
-              image_build="$(jq -r '[.jobs[] | select(.name == "Build and publish image") | .conclusion] | first // "unknown"' <<< "${payload}" || echo unknown)"
+              image_build="$(jq -r '[.jobs[] | select(.name == "Build and publish image") | .conclusion] | first // ""' <<< "${payload}" || echo "")"
+            fi
+            if [[ -z "${image_build}" || "${image_build}" == "null" ]]; then
+              echo "::error::cannot determine the conclusion of the upstream image job for run ${UPSTREAM_RUN_ID}; refusing to skip ISO production silently" >&2
+              exit 1
             fi
           fi
           echo "image_build=${image_build}" >> "${GITHUB_OUTPUT}"

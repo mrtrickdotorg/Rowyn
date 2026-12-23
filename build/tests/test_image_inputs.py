@@ -185,6 +185,22 @@ class PathspecTests(unittest.TestCase):
         for entry in pathspec():
             self.assertTrue((ROOT / entry).exists(), entry)
 
+    def test_every_pathspec_entry_is_a_workflow_push_trigger(self):
+        workflow = load_workflow()
+        triggers = workflow.get("on", workflow.get(True))["push"]["paths"]
+
+        def trigger_covers(trigger, entry):
+            if trigger.endswith("/**"):
+                return covers(trigger[:-3], entry)
+            return trigger == entry
+
+        for entry in pathspec():
+            self.assertTrue(
+                any(trigger_covers(trigger, entry) for trigger in triggers),
+                f"image input {entry} is absent from the build workflow push "
+                "paths: a push touching only it would start no CI run and "
+                "never rebuild the image")
+
     def test_non_inputs_stay_outside_the_stamp(self):
         entries = pathspec()
         for path in NON_INPUTS:
@@ -263,9 +279,13 @@ class ImageInputGateTests(unittest.TestCase):
         self.assertIn("actions", validate["permissions"])
         step = next(s for s in validate["steps"]
                     if s["name"] == "Detect whether the upstream run published an image")
-        # The probe must name the real image job and fail open.
+        # The probe must name the real image job and fail closed: an
+        # unreadable upstream answer fails validation instead of leaving a
+        # green run whose ISO job was silently skipped.
         self.assertIn('select(.name == "' + IMAGE_JOB_NAME + '"', step["run"])
-        self.assertIn('image_build=unknown', step["run"])
+        self.assertNotIn("image_build=unknown", step["run"])
+        self.assertIn("::error::cannot determine the conclusion", step["run"])
+        self.assertIn("exit 1", step["run"])
         self.assertIn("needs.validate.outputs.image_build == 'success'",
                       iso["jobs"]["iso"]["if"])
         self.assertEqual(

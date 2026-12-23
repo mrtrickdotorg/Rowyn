@@ -14,8 +14,10 @@ on:
       - build/registry-migration-destination-v1
       - build/ubuntu-hub-source.py
       - build/hub/**
+      - docs/assets/**
       - build/tests/**
       - .github/workflows/build.yml
+      - .github/actions/setup-compressed-storage/**
   pull_request:
     branches: [main]
   workflow_dispatch:

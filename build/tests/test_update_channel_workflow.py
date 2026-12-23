@@ -243,7 +243,10 @@ class UpdateChannelWorkflowTests(unittest.TestCase):
                 "GHCR_USERNAME": "test-user",
                 "GITHUB_REPOSITORY": "mrtrickdotorg/Rowyn",
             }
-            capture_cosign = r'''cosign() { printf '%s\n' CALL "$@"; }
+            # `cosign login --password-stdin` reads the piped token; the
+            # stub must drain stdin too, or printf can die of SIGPIPE under
+            # load and fail the step through pipefail.
+            capture_cosign = r'''cosign() { if [ "$1" = "login" ]; then cat >/dev/null; fi; printf '%s\n' CALL "$@"; }
 '''
             result = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", capture_cosign + verify["run"]],
