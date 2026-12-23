@@ -79,6 +79,51 @@ fn import_refuses_unknown_profile_and_category() {
 }
 
 #[test]
+fn copy_tree_stops_at_the_depth_bound() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let mut deep = source.clone();
+    for index in 0..=MAX_TREE_DEPTH + 1 {
+        deep = deep.join(format!("d{index}"));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("file.txt"), b"x").unwrap();
+    let destination = temp.path().join("dest");
+    let mut stats = CopyStats::default();
+    copy_tree(&source, &destination, &mut stats);
+    assert_eq!(stats.copied_files, 0);
+    assert!(stats.failed > 0);
+    assert!(stats
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("nesting exceeded")));
+}
+
+#[test]
+fn copy_one_respects_remaining_budget_and_never_overwrites() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.bin");
+    fs::write(&source, b"0123456789").unwrap();
+    let destination = temp.path().join("dest.bin");
+    let mut too_small = CopyStats::with_budget(10, 5);
+    copy_one(&source, &destination, &mut too_small);
+    assert_eq!(too_small.copied_files, 0);
+    assert!(too_small.failed > 0);
+    assert!(!destination.exists());
+    let mut enough = CopyStats::with_budget(1, 10);
+    copy_one(&source, &destination, &mut enough);
+    assert_eq!(enough.copied_files, 1);
+    assert_eq!(enough.copied_bytes, 10);
+    assert_eq!(fs::read(&destination).unwrap(), b"0123456789");
+    // A second copy of a file with the same destination is a skip, not a
+    // replacement, even with budget available.
+    fs::write(&source, b"changed!").unwrap();
+    copy_one(&source, &destination, &mut enough);
+    assert_eq!(enough.skipped, 1);
+    assert_eq!(fs::read(&destination).unwrap(), b"0123456789");
+}
+
+#[test]
 fn chrome_bookmarks_convert_to_importable_html() {
     let json = r#"{"roots":{"bookmark_bar":{"type":"folder","name":"Bookmarks bar","children":[
       {"type":"url","name":"Example & <Co>","url":"https://example.com/?a=1&b=2"},

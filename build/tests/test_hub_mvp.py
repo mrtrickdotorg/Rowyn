@@ -312,8 +312,13 @@ class MvpSteamGames(unittest.TestCase):
         rust = (ROOT / "build/hub/src-tauri/src/commands/rowyn_steam.rs").read_text()
         for needle in ('appcache/librarycache', 'library_600x900.jpg', 'MAX_COVER_BYTES',
                        'MAX_COVER_TOTAL_BYTES', 'cover: Option<String>', 'fn base64',
-                       'scan_steam_libraries(&home, true)', 'scan_steam_libraries(home, false)'):
+                       'scan_steam_libraries(&home, true)',
+                       'scan_manifest_games(&libraries, &mut manifest_warnings)'):
             self.assertIn(needle, rust)
+        # Recent play reads the manifest names only: it must not drag in the
+        # compat-config, launch-option and cover work of the library scan.
+        recent = rust.split("fn scan_recent_play", 1)[1].split("#[tauri::command]", 1)[0]
+        self.assertNotIn("scan_steam_libraries", recent)
         # Covers are bytes from Steam's cache on this disk, never a download.
         for forbidden in ('reqwest', 'TcpStream', 'UdpSocket'):
             self.assertNotIn(forbidden, rust)

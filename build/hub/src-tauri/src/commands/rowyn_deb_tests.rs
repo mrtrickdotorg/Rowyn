@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::rowyn_test_temp::compliant_fixture;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 fn owned() -> ContainerIdentity {
     ContainerIdentity {
@@ -127,6 +128,71 @@ fn deb_files_must_live_under_home() {
     assert!(validate_deb_file(&home, &not_deb).is_err());
     assert!(validate_deb_file(&home, Path::new("-rf")).is_err());
     assert!(validate_deb_file(&home, &home.join("Downloads/missing.deb")).is_err());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn package_status_distinguishes_absent_from_a_failed_query() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+    let output = |code: i32, stdout: &[u8], stderr: &[u8]| std::process::Output {
+        status: ExitStatus::from_raw(code << 8),
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+    };
+    assert_eq!(
+        classify_package_status(&output(0, b"installed\n", b"")).unwrap(),
+        "installed"
+    );
+    // dpkg-query says "not installed" with exit 1 and this message.
+    assert_eq!(
+        classify_package_status(&output(
+            1,
+            b"",
+            b"dpkg-query: no packages found matching code\n"
+        ))
+        .unwrap(),
+        ""
+    );
+    // A query that failed for another reason must be an error, not "absent".
+    assert!(classify_package_status(&output(
+        1,
+        b"",
+        b"dpkg-query: error: failed to open package info file\n"
+    ))
+    .is_err());
+    assert!(classify_package_status(&output(
+        2,
+        b"",
+        b"dpkg-query: no packages found matching code\n"
+    ))
+    .is_err());
+    assert!(classify_package_status(&output(0, &vec![b'x'; MAX_OUTPUT + 1], b"")).is_err());
+}
+
+#[test]
+fn install_staging_copies_privately_and_cleans_up() {
+    let Some(dir) = compliant_fixture("deb-stage") else {
+        eprintln!("skipping install_staging_copies_privately_and_cleans_up: no policy-compliant temp base");
+        return;
+    };
+    let home = dir.join("home");
+    fs::create_dir_all(home.join("Downloads")).unwrap();
+    let source = home.join("Downloads/app.deb");
+    fs::write(&source, b"!<arch>\npayload").unwrap();
+    let home = home.canonicalize().unwrap();
+    let validated = validate_deb_file(&home, &source).unwrap();
+    let staged = stage_deb_file(&home, &validated).unwrap();
+    let staged_path = staged.path.clone();
+    assert_ne!(staged_path, validated);
+    assert!(staged_path.starts_with(&home));
+    assert_eq!(fs::read(&staged_path).unwrap(), b"!<arch>\npayload");
+    assert_eq!(
+        fs::metadata(&staged_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    drop(staged);
+    assert!(!staged_path.exists());
     fs::remove_dir_all(&dir).unwrap();
 }
 

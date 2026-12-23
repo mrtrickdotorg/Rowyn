@@ -12,9 +12,14 @@ use rowyn_shared::system::process::run_bounded_command;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
+    io::Write as _,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -35,6 +40,8 @@ fn managed_image(image: &str) -> bool {
 const LABEL: &str = "io.rowyn.deb";
 const LABEL_VALUE: &str = "deb-v1";
 const MAX_OUTPUT: usize = 512 * 1024;
+const MAX_DEB_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 const MAX_EXPORTED_BINS: usize = 8;
 const PODMAN_FALLBACKS: &[&str] = &["/usr/bin/podman", "/usr/local/bin/podman", "/usr/sbin/podman"];
 const DISTROBOX_FALLBACKS: &[&str] = &["/usr/bin/distrobox", "/usr/local/bin/distrobox"];
@@ -421,6 +428,61 @@ fn validate_deb_file(home: &Path, path: &Path) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
+
+/// A private staged copy of a `.deb`: the file that was inspected is the
+/// file apt installs. Dropping it removes both the copy and its staging dir.
+struct StagedPackage {
+    path: PathBuf,
+    directory: PathBuf,
+}
+
+impl Drop for StagedPackage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.directory);
+    }
+}
+
+/// Copy a validated package into a user-only staging directory once, so the
+/// path handed to `rowyn-deb-inspect` and the path handed to apt cannot differ.
+fn stage_deb_file(home: &Path, source: &Path) -> Result<StagedPackage, String> {
+    let metadata = std::fs::metadata(source)
+        .map_err(|_| "The package file is unavailable.".to_string())?;
+    if !metadata.is_file() {
+        return Err("The package must be a regular file.".into());
+    }
+    if metadata.len() > MAX_DEB_BYTES {
+        return Err("The package is larger than the supported size limit.".into());
+    }
+    let directory = home.join(".cache").join("rowyn-deb-staging");
+    std::fs::create_dir_all(&directory)
+        .map_err(|_| "The package staging directory could not be created.".to_string())?;
+    let _ = std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700));
+    let serial = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let path = directory.join(format!("{}-{serial}.deb", std::process::id()));
+    let mut input = std::fs::File::open(source)
+        .map_err(|_| "The package file could not be opened.".to_string())?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|_| "The package could not be staged for inspection.".to_string())?;
+    let copied = match std::io::copy(&mut input, &mut output) {
+        Ok(copied) => copied,
+        Err(_) => {
+            let _ = std::fs::remove_file(&path);
+            return Err("The package could not be staged for inspection.".to_string());
+        }
+    };
+    let _ = output.flush();
+    if copied != metadata.len() {
+        let _ = std::fs::remove_file(&path);
+        return Err("The package changed while it was being staged.".to_string());
+    }
+    Ok(StagedPackage { path, directory })
+}
+
 fn pending_inner() -> Option<String> {
     let dir = state_dir().ok()?;
     let raw = std::fs::read_to_string(dir.join("deb-pending")).ok()?;
@@ -645,6 +707,23 @@ fn create_environment(
     })?;
     Ok(container_id)
 }
+fn classify_package_status(output: &std::process::Output) -> Result<String, String> {
+    if output.stdout.len() > MAX_OUTPUT || output.stderr.len() > MAX_OUTPUT {
+        return Err("Package verification output exceeded limit.".into());
+    }
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
+    }
+    // dpkg-query exits 1 with this message when the queried package is
+    // unknown: that is an answer (not installed), not a failed query. Any
+    // other failure must not be mistaken for a successful removal.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(1) && stderr.contains("no packages found matching") {
+        return Ok(String::new());
+    }
+    Err("Package verification failed.".into())
+}
+
 fn package_status(container_id: &str, package: &str) -> Result<String, String> {
     let mut c = enter_command(
         container_id,
@@ -657,10 +736,7 @@ fn package_status(container_id: &str, package: &str) -> Result<String, String> {
     )?;
     let output = run_bounded_command(c, Duration::from_secs(60))
         .map_err(|_| "Package verification unavailable or timed out.".to_string())?;
-    if output.stdout.len() > MAX_OUTPUT || output.stderr.len() > MAX_OUTPUT {
-        return Err("Package verification output exceeded limit.".into());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    classify_package_status(&output)
 }
 fn export_command(app: Option<&str>, bin: Option<&str>, delete: bool) -> Vec<String> {
     let mut command: Vec<String> = vec!["distrobox-export".into()];
@@ -784,6 +860,12 @@ fn perform(
             let raw_path = path.ok_or("Install requires a package file.")?;
             let home = home_dir()?;
             let file = validate_deb_file(&home, Path::new(&raw_path))?;
+            let source_name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let staged = stage_deb_file(&home, &file)?;
+            let file = staged.path.clone();
             job_detail(job_id, "Inspecting the package.".into());
             let report = run_inspect(&file)?;
             if report.verdict != "user-app" {
@@ -862,10 +944,7 @@ fn perform(
             apps.push(DebApp {
                 package: report.package.clone(),
                 version: report.version.clone(),
-                source: file
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                source: source_name,
                 exported_apps,
                 exported_bins,
                 installed_at: now_secs(),

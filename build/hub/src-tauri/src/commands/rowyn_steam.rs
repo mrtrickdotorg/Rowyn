@@ -456,6 +456,88 @@ fn steam_roots(home: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// The Steam library folders found under `roots`, de-duplicated and bounded.
+/// Returns the folders, how many declared libraries were unreadable, and
+/// whether any libraryfolders.vdf was read.
+fn scan_library_dirs(
+    roots: &[PathBuf],
+    warnings: &mut usize,
+) -> (Vec<PathBuf>, usize, bool) {
+    let mut libraries = Vec::new();
+    let mut unavailable = 0usize;
+    let mut list_read = false;
+    for root in roots {
+        let list = library_list(root, warnings);
+        list_read |= list.list_read;
+        unavailable += list.unavailable;
+        for library in list.paths {
+            let canonical = library.canonicalize().unwrap_or(library);
+            if libraries.len() < MAX_LIBRARIES && !libraries.contains(&canonical) {
+                libraries.push(canonical);
+            } else if libraries.len() >= MAX_LIBRARIES {
+                *warnings += 1;
+            }
+        }
+    }
+    (libraries, unavailable, list_read)
+}
+
+/// The installed titles (id and name only) from every library's appmanifest
+/// files, bounded by the manifest and directory-entry limits.
+fn scan_manifest_games(libraries: &[PathBuf], warnings: &mut usize) -> Vec<SteamGame> {
+    let mut games = BTreeMap::new();
+    let mut examined = 0;
+    for library in libraries {
+        let directory = library.join("steamapps");
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                *warnings += 1;
+                continue;
+            }
+        };
+        let mut directory_entries = 0;
+        for entry in entries {
+            directory_entries += 1;
+            if directory_entries > MAX_DIRECTORY_ENTRIES {
+                *warnings += 1;
+                break;
+            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    *warnings += 1;
+                    continue;
+                }
+            };
+            let filename = entry.file_name();
+            let filename = filename.to_string_lossy();
+            let Some(app_id) = filename
+                .strip_prefix("appmanifest_")
+                .and_then(|name| name.strip_suffix(".acf"))
+            else {
+                continue;
+            };
+            if app_id.is_empty() || !app_id.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            examined += 1;
+            if examined > MAX_MANIFESTS {
+                *warnings += 1;
+                break;
+            }
+            if let Some(game) = parse_manifest(&entry.path(), app_id, warnings) {
+                games.entry(game.app_id.clone()).or_insert(game);
+            }
+        }
+        if examined >= MAX_MANIFESTS {
+            break;
+        }
+    }
+    games.into_values().collect()
+}
+
 fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
     let roots = steam_roots(home);
     if roots.is_empty() {
@@ -473,22 +555,7 @@ fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
         };
     }
     let mut warnings = 0;
-    let mut libraries = Vec::new();
-    let mut unavailable = 0usize;
-    let mut list_read = false;
-    for root in &roots {
-        let list = library_list(root, &mut warnings);
-        list_read |= list.list_read;
-        unavailable += list.unavailable;
-        for library in list.paths {
-            let canonical = library.canonicalize().unwrap_or(library);
-            if libraries.len() < MAX_LIBRARIES && !libraries.contains(&canonical) {
-                libraries.push(canonical);
-            } else if libraries.len() >= MAX_LIBRARIES {
-                warnings += 1;
-            }
-        }
-    }
+    let (libraries, unavailable, list_read) = scan_library_dirs(&roots, &mut warnings);
     // Steam's own answer to "does this title run in a container": the global
     // CompatToolMapping in config.vdf, per app with the "0" default behind it.
     // Read once per scan and bounded like the other config reads.
@@ -503,57 +570,7 @@ fn scan_steam_libraries(home: &Path, with_covers: bool) -> SteamScan {
     // Count before the list is consumed: this is how many folders the scan
     // actually read, including any Steam declared on another drive.
     let scanned_libraries = libraries.len();
-    let mut games = BTreeMap::new();
-    let mut examined = 0;
-    for library in libraries {
-        let directory = library.join("steamapps");
-        let entries = match fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => {
-                warnings += 1;
-                continue;
-            }
-        };
-        let mut directory_entries = 0;
-        for entry in entries {
-            directory_entries += 1;
-            if directory_entries > MAX_DIRECTORY_ENTRIES {
-                warnings += 1;
-                break;
-            }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => {
-                    warnings += 1;
-                    continue;
-                }
-            };
-            let filename = entry.file_name();
-            let filename = filename.to_string_lossy();
-            let Some(app_id) = filename
-                .strip_prefix("appmanifest_")
-                .and_then(|name| name.strip_suffix(".acf"))
-            else {
-                continue;
-            };
-            if app_id.is_empty() || !app_id.bytes().all(|byte| byte.is_ascii_digit()) {
-                continue;
-            }
-            examined += 1;
-            if examined > MAX_MANIFESTS {
-                warnings += 1;
-                break;
-            }
-            if let Some(game) = parse_manifest(&entry.path(), app_id, &mut warnings) {
-                games.entry(game.app_id.clone()).or_insert(game);
-            }
-        }
-        if examined >= MAX_MANIFESTS {
-            break;
-        }
-    }
-    let mut games: Vec<SteamGame> = games.into_values().collect();
+    let mut games: Vec<SteamGame> = scan_manifest_games(&libraries, &mut warnings);
     if let Some(tokens) = &compat_tokens {
         for game in &mut games {
             // The tool name is kept as well as the container verdict: the card
@@ -975,9 +992,11 @@ fn scan_recent_play(home: &Path) -> RecentPlay {
         };
     }
     // Titles come from the manifests, not from a guess: reuse the same
-    // bounded scan the library card uses.
-    let names: BTreeMap<String, String> = scan_steam_libraries(home, false)
-        .games
+    // bounded manifest scan the library card uses, without the compat
+    // config and launch-option reads this caller never shows.
+    let mut manifest_warnings = 0;
+    let (libraries, _, _) = scan_library_dirs(&roots, &mut manifest_warnings);
+    let names: BTreeMap<String, String> = scan_manifest_games(&libraries, &mut manifest_warnings)
         .into_iter()
         .map(|game| (game.app_id, game.name))
         .collect();

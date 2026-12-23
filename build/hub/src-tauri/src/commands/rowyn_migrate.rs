@@ -24,6 +24,8 @@ const MAX_BYTES_PER_IMPORT: u64 = 20 * 1024 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FAILURE_REASONS: usize = 20;
 const MAX_APP_NAMES: usize = 200;
+const MAX_START_MENU_ENTRIES: usize = 2_000;
+const MAX_TREE_DEPTH: usize = 64;
 const MAX_SUMMARY_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -188,15 +190,17 @@ pub(crate) async fn rowyn_migrate_mount(device: String) -> Result<Vec<WindowsIns
 
 /// The fixed category set: (key, Windows-side relative directory, XDG
 /// directory name under HOME to receive it).
-fn file_categories() -> Vec<(&'static str, &'static str, &'static str)> {
-    vec![
-        ("documents", "Documents", "Documents"),
-        ("pictures", "Pictures", "Pictures"),
-        ("desktop", "Desktop", "Desktop"),
-        ("downloads", "Downloads", "Downloads"),
-        ("music", "Music", "Music"),
-        ("videos", "Videos", "Videos"),
-    ]
+const FILE_CATEGORIES: [(&str, &str, &str); 6] = [
+    ("documents", "Documents", "Documents"),
+    ("pictures", "Pictures", "Pictures"),
+    ("desktop", "Desktop", "Desktop"),
+    ("downloads", "Downloads", "Downloads"),
+    ("music", "Music", "Music"),
+    ("videos", "Videos", "Videos"),
+];
+
+fn file_categories() -> &'static [(&'static str, &'static str, &'static str)] {
+    &FILE_CATEGORIES
 }
 
 /// `$XDG_DATA_HOME` when it is an absolute path, else `~/.local/share`.
@@ -229,16 +233,36 @@ fn xdg_dir(home: &Path, name: &str) -> PathBuf {
     home.join(name)
 }
 
-#[derive(Default)]
 struct CopyStats {
     copied_files: usize,
     copied_bytes: u64,
     skipped: usize,
     failed: usize,
     reasons: Vec<String>,
+    // What this category is still allowed to copy, carried over from the
+    // categories already processed in the same import request.
+    file_budget: usize,
+    byte_budget: u64,
+}
+
+impl Default for CopyStats {
+    fn default() -> Self {
+        Self::with_budget(MAX_FILES_PER_IMPORT, MAX_BYTES_PER_IMPORT)
+    }
 }
 
 impl CopyStats {
+    fn with_budget(file_budget: usize, byte_budget: u64) -> Self {
+        Self {
+            copied_files: 0,
+            copied_bytes: 0,
+            skipped: 0,
+            failed: 0,
+            reasons: Vec::new(),
+            file_budget,
+            byte_budget,
+        }
+    }
     fn fail(&mut self, reason: String) {
         self.failed += 1;
         if self.reasons.len() < MAX_FAILURE_REASONS {
@@ -246,12 +270,23 @@ impl CopyStats {
         }
     }
     fn over_budget(&self) -> bool {
-        self.copied_files >= MAX_FILES_PER_IMPORT || self.copied_bytes >= MAX_BYTES_PER_IMPORT
+        self.copied_files >= self.file_budget || self.copied_bytes >= self.byte_budget
     }
 }
 
 /// Recursively copy `source` into `destination`, never overwriting.
 fn copy_tree(source: &Path, destination: &Path, stats: &mut CopyStats) {
+    copy_tree_at(source, destination, stats, 0);
+}
+
+fn copy_tree_at(source: &Path, destination: &Path, stats: &mut CopyStats, depth: usize) {
+    if depth > MAX_TREE_DEPTH {
+        stats.fail(format!(
+            "directory nesting exceeded {MAX_TREE_DEPTH} levels at {}; not copied",
+            source.display()
+        ));
+        return;
+    }
     let entries = match std::fs::read_dir(source) {
         Ok(entries) => entries,
         Err(error) => {
@@ -290,7 +325,7 @@ fn copy_tree(source: &Path, destination: &Path, stats: &mut CopyStats) {
         }
         let target = destination.join(entry.file_name());
         if kind.is_dir() {
-            copy_tree(&entry.path(), &target, stats);
+            copy_tree_at(&entry.path(), &target, stats, depth + 1);
         } else if kind.is_file() {
             copy_one(&entry.path(), &target, stats);
         }
@@ -309,6 +344,12 @@ fn copy_one(source: &Path, destination: &Path, stats: &mut CopyStats) {
             return;
         }
     };
+    if stats.copied_files >= stats.file_budget
+        || metadata.len() > stats.byte_budget.saturating_sub(stats.copied_bytes)
+    {
+        stats.fail("import size/file budget reached; the rest was not copied".into());
+        return;
+    }
     if metadata.len() > MAX_FILE_BYTES {
         stats.skipped += 1;
         if stats.reasons.len() < MAX_FAILURE_REASONS {
@@ -316,13 +357,49 @@ fn copy_one(source: &Path, destination: &Path, stats: &mut CopyStats) {
         }
         return;
     }
-    match std::fs::copy(source, destination) {
-        Ok(bytes) => {
-            stats.copied_files += 1;
-            stats.copied_bytes += bytes;
+    // Create the destination exclusively so a collision that appeared after
+    // any check is a reported skip, never a silent replacement.
+    let mut input = match std::fs::File::open(source) {
+        Ok(file) => file,
+        Err(error) => {
+            stats.fail(format!("could not open {}: {error}", source.display()));
+            return;
         }
-        Err(error) => stats.fail(format!("could not copy {}: {error}", source.display())),
+    };
+    let mut output = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(destination)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            stats.skipped += 1;
+            return;
+        }
+        Err(error) => {
+            stats.fail(format!("could not create {}: {error}", destination.display()));
+            return;
+        }
+    };
+    let copied = match std::io::copy(&mut input, &mut output) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            drop(output);
+            let _ = std::fs::remove_file(destination);
+            stats.fail(format!("could not copy {}: {error}", source.display()));
+            return;
+        }
+    };
+    let _ = output.flush();
+    drop(output);
+    if let Err(error) = std::fs::set_permissions(destination, metadata.permissions()) {
+        let _ = std::fs::remove_file(destination);
+        stats.fail(format!("could not set permissions on {}: {error}", destination.display()));
+        return;
     }
+    stats.copied_files += 1;
+    stats.copied_bytes += copied;
 }
 
 /// Convert a Chrome/Edge Bookmarks JSON document to the Netscape
@@ -624,11 +701,13 @@ fn run_import_with(
     ];
     let mut reports = Vec::new();
     let mut totals = (0usize, 0usize, 0usize);
+    let mut remaining_files = MAX_FILES_PER_IMPORT;
+    let mut remaining_bytes = MAX_BYTES_PER_IMPORT;
     for category in categories {
         if !allowed.contains(&category.as_str()) {
             return Err(format!("Unsupported category: {category}"));
         }
-        let mut stats = CopyStats::default();
+        let mut stats = CopyStats::with_budget(remaining_files, remaining_bytes);
         match category.as_str() {
             "bookmarks" => import_bookmarks(&profile_root, home, &mut stats),
             "wallpaper" => import_wallpaper(&profile_root, home, &mut stats),
@@ -637,7 +716,8 @@ fn run_import_with(
             "gamesaves" => import_game_saves(&profile_root, data_dir, profile, &mut stats),
             key => {
                 let (_, windows_dir, xdg_name) = file_categories()
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .find(|(known, _, _)| *known == key)
                     .ok_or("category vanished")?;
                 let source = profile_root.join(windows_dir);
@@ -655,6 +735,8 @@ fn run_import_with(
         totals.0 += stats.copied_files;
         totals.1 += stats.skipped;
         totals.2 += stats.failed;
+        remaining_files = remaining_files.saturating_sub(stats.copied_files);
+        remaining_bytes = remaining_bytes.saturating_sub(stats.copied_bytes);
         reports.push(CategoryReport {
             category: category.clone(),
             copied_files: stats.copied_files,
@@ -712,8 +794,8 @@ fn start_menu_names(mountpoint: &Path) -> Vec<String> {
         let Ok(entries) = fs::read_dir(directory) else {
             return;
         };
-        for entry in entries.flatten() {
-            if out.len() >= MAX_APP_NAMES {
+        for (index, entry) in entries.flatten().enumerate() {
+            if index >= MAX_START_MENU_ENTRIES || out.len() >= MAX_APP_NAMES {
                 return;
             }
             let Ok(kind) = entry.file_type() else {
