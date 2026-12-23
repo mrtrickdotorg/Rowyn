@@ -66,20 +66,25 @@ def parse_baseline(text: str) -> list[Entry]:
     return entries
 
 
-def mount_namespace_available() -> bool:
-    """True when an unprivileged mount namespace can be created here.
+def mount_namespace_available(env=None) -> bool:
+    """True when the mount namespace fixture can run in this environment.
 
-    The composefs bind/remount fixture needs `unshare --user --map-root-user
-    --mount`, which a container whose seccomp policy blocks namespace
-    creation cannot provide; a tool check cannot see that, so the capability
-    is probed like the test itself does.
+    The composefs bind/remount fixture probes `sudo -n unshare --mount ...`
+    when ROWYN_MOUNT_FIXTURE_PRIVILEGED=1 (the CI validate and hub-tests jobs
+    run on a runner where sudo exists but unprivileged user namespaces do
+    not), and `unshare --user --map-root-user --mount ...` otherwise. A tool
+    check cannot see whether the namespace syscall is permitted, so the
+    capability is probed with the same command selection the test uses.
     """
+    env = os.environ if env is None else env
+    if env.get("ROWYN_MOUNT_FIXTURE_PRIVILEGED") == "1":
+        command = ["sudo", "-n", "unshare", "--mount",
+                   "--propagation", "private", "true"]
+    else:
+        command = ["unshare", "--user", "--map-root-user", "--mount",
+                   "--propagation", "private", "true"]
     try:
-        probe = subprocess.run(
-            ["unshare", "--user", "--map-root-user", "--mount",
-             "--propagation", "private", "true"],
-            capture_output=True, text=True,
-        )
+        probe = subprocess.run(command, capture_output=True, text=True)
     except OSError:
         return False
     return probe.returncode == 0
@@ -106,7 +111,8 @@ def guard_holds(term: str, env, root: Path, which=shutil.which,
     if kind == "cap":
         if value != "mount-namespace":
             raise ValueError(f"unknown capability {value!r}")
-        probe = mount_namespace_available if capability is None else capability
+        probe = ((lambda: mount_namespace_available(env))
+                 if capability is None else capability)
         return not probe()
     raise ValueError(f"unknown guard {term!r}")
 
