@@ -72,6 +72,9 @@ export function Dashboard() {
   const [loaded, setLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const mounted = useRef(false);
+  // Each read gets a sequence number; only the newest may write state, so the
+  // page-open read cannot overwrite a refresh that finished before it.
+  const requestSeq = useRef(0);
   const statusRowVisible = useStatusRow();
 
   /** One bounded read of the snapshot cards. `merge` keeps the last good value
@@ -79,8 +82,9 @@ export function Dashboard() {
    * a reading that was fine a moment ago. Nothing here runs on a timer: the
    * cards read when the page opens and when the user asks to refresh. */
   async function readStatus(merge: boolean) {
+    const request = ++requestSeq.current;
     if (await degradedDashboardAcceptance()) {
-      if (!mounted.current) return;
+      if (!mounted.current || request !== requestSeq.current) return;
       setLoaded(true);
       void recordHubAcceptance('dashboard', JSON.stringify({ state: 'degraded', label: 'Status unavailable' }));
       return;
@@ -89,7 +93,7 @@ export function Dashboard() {
       fetchBootRuntimeChecks(), fetchRecoveryStatus(), fetchUpdateChannel(),
       fetchGpuName(), fetchStorageFree(), fetchUserName(),
     ]);
-    if (!mounted.current) return;
+    if (!mounted.current || request !== requestSeq.current) return;
     setBootChecks((current) => (merge ? nextBoot ?? current : nextBoot));
     setRecovery((current) => (merge ? nextRecovery ?? current : nextRecovery));
     setUpdateChannel((current) => (merge ? nextChannel ?? current : nextChannel));

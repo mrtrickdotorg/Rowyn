@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from '../components/ExternalLink';
 import { cancelInstall, fetchInstalledFlatpaks, installFlatpak, uninstallFlatpak, waitInstallJob, invalidateSharedReads, getInFlightJob, type InstalledFlatpaksResult } from '../services/liveData';
 import { rowynControllerScan, openRowynLauncher, rowynSteamGamesScan, rowynSteamRecentPlay, rowynSteamShaderCache, rowynSteamPlayStatus, rowynSteamPlayApply, rowynDisplayModesScan, rowynVulkanLayersScan, rowynVulkanLayerInstall, rowynMangohudConfig, rowynSunshineStatus, rowynSunshineFirewallOpen, rowynSunshineAutostartEnable, rowynGamescopeStatus, rowynGamemodeStatus, rowynGamingHelpersStatus, rowynGamingTuneApply, type SteamPlayStatus, type DisplayModes, type VulkanLayers, type MangohudConfig, type SunshineStatus, type GamescopeStatus, type GamemodeStatus, type RecentPlay, type ShaderCacheStatus, type ControllerReport, type GamingHelpers } from '../services/rowynMvp';
@@ -92,6 +92,140 @@ export function Play() {
   const [pending, setPending] = useState<PendingLauncher | null>(null);
   const lock = useRef(false);
   const statusOwner = useRef(createPlayStatusOwner(setStatus));
+  // Every read claims a ticket; only the newest read for a key may write its
+  // state, so a slow page-open read cannot overwrite a manual refresh that
+  // finished first.
+  const readSeq = useRef<Record<string, number>>({});
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const ticket = (key: string) => {
+    const next = (readSeq.current[key] ?? 0) + 1;
+    readSeq.current[key] = next;
+    return () => mounted.current && readSeq.current[key] === next;
+  };
+  async function loadGamescope() {
+    const current = ticket('gamescope');
+    try {
+      const next = await rowynGamescopeStatus();
+      if (current()) setGamescope(next);
+      return next;
+    } catch (error) {
+      if (current()) setGamescopeFailed(true);
+      throw error;
+    }
+  }
+  async function loadGamemode() {
+    const current = ticket('gamemode');
+    try {
+      const next = await rowynGamemodeStatus();
+      if (current()) setGamemodeStatus(next);
+      return next;
+    } catch (error) {
+      if (current()) setGamemodeFailed(true);
+      throw error;
+    }
+  }
+  async function loadSteamPlay() {
+    const current = ticket('steamPlay');
+    try {
+      const next = await rowynSteamPlayStatus();
+      if (current()) {
+        setSteamPlay(next);
+        setCheckFailure((failure) => ({ ...failure, steamPlay: false }));
+      }
+      return next;
+    } catch (error) {
+      if (current()) setCheckFailure((failure) => ({ ...failure, steamPlay: true }));
+      throw error;
+    }
+  }
+  async function loadLayers() {
+    const current = ticket('layers');
+    try {
+      const next = await rowynVulkanLayersScan();
+      if (current()) {
+        setLayers(next);
+        setCheckFailure((failure) => ({ ...failure, layers: false }));
+      }
+      return next;
+    } catch (error) {
+      if (current()) setCheckFailure((failure) => ({ ...failure, layers: true }));
+      throw error;
+    }
+  }
+  async function loadDisplays() {
+    const current = ticket('displays');
+    try {
+      const next = await rowynDisplayModesScan();
+      if (current()) {
+        setDisplays(next);
+        setCheckFailure((failure) => ({ ...failure, displays: false }));
+      }
+      return next;
+    } catch (error) {
+      if (current()) setCheckFailure((failure) => ({ ...failure, displays: true }));
+      throw error;
+    }
+  }
+  async function loadControllers() {
+    const current = ticket('controllers');
+    try {
+      const next = await rowynControllerScan();
+      if (current()) {
+        setControllers(next);
+        setCheckFailure((failure) => ({ ...failure, controllers: false }));
+      }
+      return next;
+    } catch (error) {
+      if (current()) setCheckFailure((failure) => ({ ...failure, controllers: true }));
+      throw error;
+    }
+  }
+  async function loadRecentPlay() {
+    const current = ticket('recentPlay');
+    try {
+      const next = await rowynSteamRecentPlay();
+      if (current()) {
+        setRecentPlay(next);
+        setRecentFailed(false);
+      }
+      return next;
+    } catch (error) {
+      if (current()) setRecentFailed(true);
+      throw error;
+    }
+  }
+  async function loadShaderCache() {
+    const current = ticket('shaderCache');
+    try {
+      const next = await rowynSteamShaderCache();
+      if (current()) {
+        setShaderCache(next);
+        setShaderFailed(false);
+      }
+      return next;
+    } catch (error) {
+      if (current()) setShaderFailed(true);
+      throw error;
+    }
+  }
+  async function loadMangohudConfig() {
+    const current = ticket('mangohudConfig');
+    try {
+      const next = await rowynMangohudConfig();
+      if (current()) {
+        setMangohudConfig(next);
+        setMangohudFailed(false);
+      }
+      return next;
+    } catch (error) {
+      if (current()) setMangohudFailed(true);
+      throw error;
+    }
+  }
   // GameMode only changes the string when the sandbox it applies to actually
   // carries the client, so an unusable flag never reaches the copy button.
   const gamemodeUsable = gamemodeStatus?.available === true;
@@ -116,51 +250,19 @@ export function Play() {
     void run('Reading installed launchers…', refreshLaunchers);
   }, []);
   useEffect(() => {
-    // Host gamescope and GameMode availability gate per-game options, so both
-    // are read once when the page opens. Bounded reads, never timers.
-    let cancelled = false;
-    rowynGamescopeStatus()
-      .then((next) => { if (!cancelled) setGamescope(next); })
-      .catch(() => { if (!cancelled) setGamescopeFailed(true); });
-    rowynGamemodeStatus()
-      .then((next) => { if (!cancelled) setGamemodeStatus(next); })
-      .catch(() => { if (!cancelled) setGamemodeFailed(true); });
-    return () => { cancelled = true; };
-  }, []);
-  useEffect(() => {
-    // The four read-only checks run once when the page opens, so the setup
-    // strip reports this machine instead of "not checked yet". Each is a
-    // bounded native read; the manual buttons remain for a fresh read, and
-    // nothing here is a timer.
-    let cancelled = false;
-    const failed = (key: 'steamPlay' | 'layers' | 'displays' | 'controllers') => {
-      if (!cancelled) setCheckFailure((current) => ({ ...current, [key]: true }));
-    };
-    rowynSteamPlayStatus().then((next) => { if (!cancelled) setSteamPlay(next); }).catch(() => failed('steamPlay'));
-    rowynVulkanLayersScan().then((next) => { if (!cancelled) setLayers(next); }).catch(() => failed('layers'));
-    rowynDisplayModesScan().then((next) => { if (!cancelled) setDisplays(next); }).catch(() => failed('displays'));
-    rowynControllerScan().then((next) => { if (!cancelled) setControllers(next); }).catch(() => failed('controllers'));
-    return () => { cancelled = true; };
-  }, []);
-  useEffect(() => {
-    // Steam's own play history: read once so the Steam section opens with it
-    // instead of an empty list. Read-only and bounded like the checks above;
-    // the refresh button below is the only second read.
-    let cancelled = false;
-    rowynSteamRecentPlay()
-      .then((next) => { if (!cancelled) setRecentPlay(next); })
-      .catch(() => { if (!cancelled) setRecentFailed(true); });
-    // A6: the Shader Pre-Caching flag is a second bounded read of the same
-    // Steam configuration, so it opens with this machine's setting too.
-    rowynSteamShaderCache()
-      .then((next) => { if (!cancelled) setShaderCache(next); })
-      .catch(() => { if (!cancelled) setShaderFailed(true); });
-    // A7: the config read is bounded and read-only too, so the setup strip can
-    // project it instead of leaving a step that never resolves.
-    rowynMangohudConfig()
-      .then((next) => { if (!cancelled) setMangohudConfig(next); })
-      .catch(() => { if (!cancelled) setMangohudFailed(true); });
-    return () => { cancelled = true; };
+    // One read when the page opens so the cards show this machine's real
+    // state instead of "unavailable" until someone presses refresh. Each
+    // read holds a ticket, so a manual refresh that finishes first wins over
+    // a page-open read that answers late. No timers.
+    void loadGamescope().catch(() => {});
+    void loadGamemode().catch(() => {});
+    void loadSteamPlay().catch(() => {});
+    void loadLayers().catch(() => {});
+    void loadDisplays().catch(() => {});
+    void loadControllers().catch(() => {});
+    void loadRecentPlay().catch(() => {});
+    void loadShaderCache().catch(() => {});
+    void loadMangohudConfig().catch(() => {});
   }, []);
   async function confirmPending() {
     const action = pending;
@@ -196,17 +298,34 @@ export function Play() {
     mangohudConfig, mangohudFailed, mangohudBoundary: boundary,
   });
   // The card list is built once per scan: one app-id verdict lookup per title,
-  // then search, curated-state filter and the cover budget run over it.
-  const libraryEntries = steamScan ? steamLibraryEntries(steamScan.games, compatVerdict) : [];
+  // then search, curated-state filter and the cover budget run over it. Each
+  // projection is memoized so busy/status updates do not repeat the sort,
+  // filter and cover plan for the whole library on every render.
+  const libraryEntries = useMemo(
+    () => (steamScan ? steamLibraryEntries(steamScan.games, compatVerdict) : []),
+    [steamScan],
+  );
   // The play history is the read the Recently played section refreshes, keyed
   // by app id: each card looks its own title up, and the playtime and
   // last-played sorts order the same entries the cards render. No second read.
-  const playIndex = steamPlayIndex(recentPlay);
+  const playIndex = useMemo(() => steamPlayIndex(recentPlay), [recentPlay]);
   const historyRead = recentPlay?.profile_read === true;
-  const librarySorted = sortSteamLibrary(libraryEntries, librarySort, playIndex);
-  const libraryVisible = filterSteamLibrary(librarySorted, libraryQuery, libraryFilter);
-  const libraryCoverPlan = steamLibraryCoverPlan(libraryVisible);
-  const libraryCoverage = steamLibraryCoverage(libraryEntries);
+  const librarySorted = useMemo(
+    () => sortSteamLibrary(libraryEntries, librarySort, playIndex),
+    [libraryEntries, librarySort, playIndex],
+  );
+  const libraryVisible = useMemo(
+    () => filterSteamLibrary(librarySorted, libraryQuery, libraryFilter),
+    [librarySorted, libraryQuery, libraryFilter],
+  );
+  const libraryCoverPlan = useMemo(
+    () => steamLibraryCoverPlan(libraryVisible),
+    [libraryVisible],
+  );
+  const libraryCoverage = useMemo(
+    () => steamLibraryCoverage(libraryEntries),
+    [libraryEntries],
+  );
   // Partial-scan detail is stated once, here beside the library, not in the
   // status line above it.
   const partialNote = steamScan ? steamScanPartialNote(steamScan) : '';
@@ -290,15 +409,15 @@ export function Play() {
       <p className="card-copy">{SHADER_PRE_CACHING_TIP}</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading Steam’s shader pre-caching setting…', async () => {
         setShaderFailed(false);
-        const next = await rowynSteamShaderCache(); setShaderCache(next);
-        return shaderPreCachingLabel(next);
+        const next = await loadShaderCache();
+        return next ? shaderPreCachingLabel(next) : 'A newer read replaced this one.';
       })}>Check shader pre-caching</button></div>
       <h3>Recently played</h3>
       <p className="card-copy">Steam’s last-played time and playtime counter, shown as Steam recorded them — Rowyn measures nothing here. Each installed title’s card below shows its own values, matched by Steam app ID; a played title that is not installed here has no card and no local name, so it is counted rather than labelled.</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading Steam play history…', async () => {
         setRecentPlay(null); setRecentFailed(false);
-        const next = await rowynSteamRecentPlay(); setRecentPlay(next);
-        return recentPlayStatus(next);
+        const next = await loadRecentPlay();
+        return next ? recentPlayStatus(next) : 'A newer read replaced this one.';
       })}>Refresh recently played</button></div>
       {!recentPlay && <p className="card-copy" role="status">{recentFailed ? 'Steam’s local profile could not be read. Start Steam once, then refresh.' : 'Reading Steam’s local profile…'}</p>}
       {recentPlay && <p className="card-copy" role="status">{recentPlayStatus(recentPlay)}</p>}
@@ -413,11 +532,13 @@ export function Play() {
       <h3>Steam Play for all titles</h3>
       <p className="card-copy">Windows games need Steam Play enabled globally, or each title needs its compatibility tool set by hand. This reads Steam’s own configuration; the one-click apply quits-safe (it refuses while Steam is running, keeps a backup of the original file, and only ever sets the default tool to Proton Experimental).</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading Steam Play state…', async () => {
-        const next = await rowynSteamPlayStatus(); setSteamPlay(next);
-        return next.detail;
+        const next = await loadSteamPlay();
+        return next ? next.detail : 'A newer read replaced this one.';
       })}>Check Steam Play</button>
       {steamPlay && steamPlay.steam_present && !steamPlay.mapping_present && <button className="action-button" disabled={busy || steamPlay.steam_running} onClick={() => run('Enabling Steam Play for all titles…', async () => {
-        const next = await rowynSteamPlayApply(); setSteamPlay(next);
+        const current = ticket('steamPlay');
+        const next = await rowynSteamPlayApply();
+        if (current()) setSteamPlay(next);
         return next.mapping_present ? 'Steam Play is now enabled for all titles (Proton Experimental).' : next.detail;
       })}>Enable Steam Play for all titles</button>}</div>
       {!steamPlay && <p className="card-copy">{checkFailure.steamPlay ? 'The Steam Play check could not run; use Check Steam Play to retry.' : 'Reading Steam’s configuration…'}</p>}
@@ -425,19 +546,25 @@ export function Play() {
       <h3>Vulkan layers for Flatpak games</h3>
       <p className="card-copy">MangoHud, gamescope and vkBasalt reach Flatpak games as Freedesktop Vulkan-layer extensions, matched to the runtime branch Steam itself uses — a layer installed for the wrong branch does nothing. On a host-native install the same tools come from the distribution inside Distrobox instead.</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading Vulkan layers…', async () => {
-        const next = await rowynVulkanLayersScan(); setLayers(next);
-        return next.detail;
+        const next = await loadLayers();
+        return next ? next.detail : 'A newer read replaced this one.';
       })}>Check Vulkan layers</button>
       {layers?.steam_runtime_branch && !layers.mangohud_branches.includes(layers.steam_runtime_branch) && <button className="action-button" disabled={busy} onClick={() => run('Installing the MangoHud layer…', async () => {
-        const next = await rowynVulkanLayerInstall('mangohud'); setLayers(next);
+        const current = ticket('layers');
+        const next = await rowynVulkanLayerInstall('mangohud');
+        if (current()) setLayers(next);
         return next.mangohud_branches.includes(next.steam_runtime_branch ?? '') ? `MangoHud layer installed for runtime ${next.steam_runtime_branch}.` : 'MangoHud layer install finished; re-check the layer state.';
       })}>Install MangoHud layer</button>}
       {layers?.steam_runtime_branch && !layers.gamescope_branches.includes(layers.steam_runtime_branch) && <button className="action-button" disabled={busy} onClick={() => run('Installing the gamescope layer…', async () => {
-        const next = await rowynVulkanLayerInstall('gamescope'); setLayers(next);
+        const current = ticket('layers');
+        const next = await rowynVulkanLayerInstall('gamescope');
+        if (current()) setLayers(next);
         return next.gamescope_branches.includes(next.steam_runtime_branch ?? '') ? `gamescope layer installed for runtime ${next.steam_runtime_branch}.` : 'gamescope layer install finished; re-check the layer state.';
       })}>Install gamescope layer</button>}
       {layers?.steam_runtime_branch && !layers.vkbasalt_branches.includes(layers.steam_runtime_branch) && <button className="action-button" disabled={busy} onClick={() => run('Installing the vkBasalt layer…', async () => {
-        const next = await rowynVulkanLayerInstall('vkbasalt'); setLayers(next);
+        const current = ticket('layers');
+        const next = await rowynVulkanLayerInstall('vkbasalt');
+        if (current()) setLayers(next);
         return next.vkbasalt_branches.includes(next.steam_runtime_branch ?? '') ? `vkBasalt layer installed for runtime ${next.steam_runtime_branch}.` : 'vkBasalt layer install finished; re-check the layer state.';
       })}>Install vkBasalt layer</button>}</div>
       {!layers && <p className="card-copy">{checkFailure.layers ? 'The layer list could not be read; use Check Vulkan layers to retry.' : 'Reading installed Flatpak layers…'}</p>}
@@ -446,8 +573,8 @@ export function Play() {
       <p className="card-copy">MangoHud reads one configuration file, and which one depends on how the game was launched. Flathub Steam reads it inside its sandbox at ~/.var/app/com.valvesoftware.Steam/config/MangoHud/MangoHud.conf; a host-native MangoHud reads ~/.config/MangoHud/MangoHud.conf. The path below follows the launcher boundary selected above. Rowyn reads both paths and never writes either.</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading MangoHud’s config path…', async () => {
         setMangohudFailed(false);
-        const next = await rowynMangohudConfig(); setMangohudConfig(next);
-        return mangohudConfigLabel(next, boundary);
+        const next = await loadMangohudConfig();
+        return next ? mangohudConfigLabel(next, boundary) : 'A newer read replaced this one.';
       })}>Check MangoHud settings</button></div>
       {!mangohudConfig && <p className="card-copy" role="status">{mangohudFailed ? 'The MangoHud settings read could not run; use Check MangoHud settings to retry.' : 'Not read yet.'}</p>}
       {mangohudConfig && <><p className="card-copy" role="status">{mangohudConfigLabel(mangohudConfig, boundary)}</p>
@@ -459,8 +586,8 @@ export function Play() {
       <h3>Displays: HDR and variable refresh</h3>
       <p className="card-copy">What the display stack reports for each output. “Incapable” means the display or its connection does not offer the feature — no setting changes that. Enable HDR per display and variable refresh in System Settings → Display &amp; Monitor; KWin’s variable-refresh policy applies to fullscreen games.</p>
       <div className="home-actions"><button className="action-button" disabled={busy} onClick={() => run('Reading display capabilities…', async () => {
-        const next = await rowynDisplayModesScan(); setDisplays(next);
-        return next.detail;
+        const next = await loadDisplays();
+        return next ? next.detail : 'A newer read replaced this one.';
       })}>Check displays</button>
       <button className="action-button" disabled={busy} onClick={() => run('Opening Display settings…', () => openRowynSettings('displays'))}>Open Display settings</button></div>
       {!displays && <p className="card-copy">{checkFailure.displays ? 'The display scan could not run; use Check displays to retry.' : 'Reading display capabilities…'}</p>}
@@ -498,7 +625,9 @@ export function Play() {
     <section className="glass dashboard-card" id="hub-section-controllers"><h2>Controllers</h2>
       <p className="card-copy">Connect or pair a controller, then rescan. This reads the shipped controller checker only; it does not pair devices, load drivers, change permissions, or claim input testing passed.</p>
       <button className="action-button" disabled={busy} onClick={() => run('Reading controller readiness…', async () => {
-        setControllers(null); const next = await rowynControllerScan(); setControllers(next); return 'Controller scan finished. Review findings below.';
+        setControllers(null);
+        const next = await loadControllers();
+        return next ? 'Controller scan finished. Review findings below.' : 'A newer read replaced this one.';
       })}>Rescan controllers</button>
       {!controllers && <p className="card-copy">{checkFailure.controllers ? 'The controller check could not run; use Rescan controllers to retry.' : 'Reading input devices…'}</p>}
       {controllers && <ul className="rowyn-controller-summary" aria-label="Controller readiness summary">{controllerSummary(controllers).map((line) => <li key={line.key} className={`is-${line.state}`}><span className={`rowyn-state is-${line.state}`}>{line.label}</span><span>{line.detail}</span></li>)}</ul>}

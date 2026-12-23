@@ -126,6 +126,10 @@ export function createJobController(
   let activeId: string | null = null;
   let disposed = false;
   let running = false;
+  // A generation invalidates every in-flight poll and cancel when a newer
+  // request starts or a cancellation is issued, so an old poll cannot publish
+  // a stale running job after the user cancelled.
+  let generation = 0;
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -134,21 +138,22 @@ export function createJobController(
     }
   };
 
-  const poll = async () => {
-    if (disposed || activeId === null) return;
+  const poll = async (id: string, gen: number) => {
+    if (disposed || generation !== gen || activeId !== id) return;
     try {
-      const job = await client.job(activeId);
-      if (disposed) return;
+      const job = await client.job(id);
+      if (disposed || generation !== gen) return;
       if (job.status === "running") {
         callbacks.onJob(job);
-        timer = setTimeout(() => void poll(), pollIntervalMs);
+        clearTimer();
+        timer = setTimeout(() => void poll(id, gen), pollIntervalMs);
         return;
       }
       running = false;
       activeId = null;
       callbacks.onJob(job);
     } catch (error) {
-      if (disposed) return;
+      if (disposed || generation !== gen) return;
       running = false;
       activeId = null;
       callbacks.onError(error);
@@ -162,35 +167,55 @@ export function createJobController(
     async start(operation, confirmation, path) {
       if (running || disposed) return;
       running = true;
+      const gen = ++generation;
       try {
         const job = await client.start(operation, confirmation, path);
-        if (disposed) return;
+        if (disposed || generation !== gen) return;
         activeId = job.id;
         callbacks.onJob(job);
         if (job.status === "running") {
-          timer = setTimeout(() => void poll(), pollIntervalMs);
+          clearTimer();
+          timer = setTimeout(() => void poll(job.id, gen), pollIntervalMs);
         } else {
           running = false;
           activeId = null;
         }
       } catch (error) {
         running = false;
-        if (!disposed) callbacks.onError(error);
+        if (!disposed && generation === gen) callbacks.onError(error);
       }
     },
     async cancel() {
       if (activeId === null || disposed) return;
+      const id = activeId;
+      const gen = ++generation;
+      clearTimer();
       try {
-        const job = await client.cancel(activeId);
-        if (!disposed) callbacks.onJob(job);
+        const job = await client.cancel(id);
+        if (disposed || generation !== gen) return;
+        if (job.status === "running") {
+          // Cancellation was requested but the job is not terminal yet;
+          // keep polling it so the final state is reported once.
+          callbacks.onJob(job);
+          timer = setTimeout(() => void poll(id, gen), pollIntervalMs);
+          return;
+        }
+        running = false;
+        activeId = null;
+        callbacks.onJob(job);
       } catch (error) {
-        if (!disposed) callbacks.onError(error);
+        if (disposed || generation !== gen) return;
+        callbacks.onError(error);
+        if (activeId === id) {
+          timer = setTimeout(() => void poll(id, gen), pollIntervalMs);
+        }
       }
     },
     dispose() {
       disposed = true;
       running = false;
       activeId = null;
+      generation++;
       clearTimer();
     },
   };

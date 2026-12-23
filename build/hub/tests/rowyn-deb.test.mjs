@@ -105,6 +105,30 @@ test('job controller refuses overlapping starts and cancel reaches the backend',
   ctl.dispose();
 });
 
+test('a terminal cancel clears running and an in-flight poll cannot revive the job', async () => {
+  const seen = [];
+  let polls = 0;
+  let resolveJob;
+  const ctl = m.createJobController({
+    start: async () => ({ id: 'j3', status: 'running', detail: 'started' }),
+    job: () => new Promise((resolve) => { polls++; resolveJob = resolve; }),
+    cancel: async () => ({ id: 'j3', status: 'cancelled', detail: 'Cancelled' }),
+  }, { onJob: (job) => seen.push(job), onError: () => { throw new Error('unexpected error'); } }, 1);
+  await ctl.start('install', 'install:discord', '/home/u/Downloads/discord.deb');
+  await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+  assert.equal(polls, 1);
+  await ctl.cancel();
+  assert.equal(seen.at(-1).status, 'cancelled');
+  assert.equal(ctl.running, false);
+  // The poll that was already in flight answers after the cancel; it must not
+  // publish its stale running state or schedule another poll.
+  resolveJob({ id: 'j3', status: 'running', detail: 'stale' });
+  await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+  assert.equal(polls, 1);
+  assert.equal(seen.at(-1).status, 'cancelled');
+  ctl.dispose();
+});
+
 test('card copy is Flatpak-first, names the container, and never uses window.confirm', async () => {
   const card = await readFile(resolve(root, 'src/components/RowynDebCard.tsx'), 'utf8');
   assert.match(card, /Flatpak\) come first/);

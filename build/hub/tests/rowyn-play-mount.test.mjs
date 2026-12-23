@@ -30,6 +30,15 @@ export function useRef(initial) {
   if (!(index in current.hooks)) current.hooks[index] = { current: initial };
   return current.hooks[index];
 }
+export function useMemo(factory, deps) {
+  const runtime = current;
+  const index = runtime.index++;
+  const previous = runtime.hooks[index];
+  const changed = !previous || !deps || !previous.deps || previous.deps.length !== deps.length
+    || deps.some((value, key) => !Object.is(value, previous.deps[key]));
+  if (changed) runtime.hooks[index] = { value: factory(), deps };
+  return runtime.hooks[index].value;
+}
 export function useEffect(effect, deps) {
   const index = current.index++;
   const previous = current.effects[index];
@@ -474,5 +483,37 @@ test('a card names the drift between the built command and what Steam records', 
   assert.match(text, /Drift/);
   assert.match(text, /this profile does not include/);
   assert.match(text, /MANGOHUD=1 %command%/);
+  mount.unmount();
+});
+
+test('a slow page-open read cannot overwrite a manual refresh that answered first', async () => {
+  const base = bridge();
+  let resolveInitialShader;
+  let shaderCalls = 0;
+  globalThis.__ROWYN_LAUNCHERS__ = LAUNCHERS;
+  globalThis.__ROWYN_INVOKE__ = (command) => {
+    if (command === 'rowyn_steam_shader_cache') {
+      shaderCalls += 1;
+      if (shaderCalls === 1) {
+        return new Promise((resolve) => { resolveInitialShader = resolve; });
+      }
+      return Promise.resolve({ ...base.rowyn_steam_shader_cache, pre_caching: false });
+    }
+    if (command in base) return Promise.resolve(structuredClone(base[command]));
+    return Promise.reject(new Error(`unstubbed bridge call: ${command}`));
+  };
+  const mount = m.mountPlay();
+  await mount.settle();
+  const button = byText(mount.tree, 'Check shader pre-caching', 'button');
+  assert.ok(button, 'the manual shader refresh button is rendered');
+  await button.props.onClick();
+  await mount.settle();
+  assert.match(textOf(mount.tree), /Shader Pre-Caching: off/);
+  // The page-open read answers late with the stale value; it must be dropped.
+  resolveInitialShader({ ...base.rowyn_steam_shader_cache, pre_caching: true });
+  await mount.settle();
+  assert.match(textOf(mount.tree), /Shader Pre-Caching: off/);
+  assert.doesNotMatch(textOf(mount.tree), /Shader Pre-Caching: on/);
+  assert.equal(shaderCalls, 2);
   mount.unmount();
 });
