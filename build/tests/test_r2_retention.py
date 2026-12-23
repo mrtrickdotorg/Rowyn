@@ -165,6 +165,24 @@ class ApplyTests(unittest.TestCase):
         self.assertGreater(len(runner.batches), 1)
         self.assertTrue(all(n <= 1000 for n in runner.batches))
 
+    def test_partial_delete_errors_fail_instead_of_claiming_success(self):
+        old = build_keys("20261001", "a94b429e", 1)
+        keys = list(old)
+        for run in range(2, 7):
+            keys += build_keys(f"202610{run:02d}", "a94b429e", run)
+
+        class ErroringRunner(FakeRunner):
+            def __call__(self, argv):
+                result = super().__call__(argv)
+                if "delete-objects" in argv:
+                    return {"Errors": [
+                        {"Key": old[0], "Code": "AccessDenied", "Message": "denied"}
+                    ]}
+                return result
+
+        with self.assertRaisesRegex(RuntimeError, "undeleted.*AccessDenied"):
+            r2.apply_retention(ErroringRunner([page(keys)]), "b", ENDPOINT, keep=5)
+
     def test_runner_failure_exit_code_one(self):
         def failing(argv):
             raise RuntimeError("aws exploded")

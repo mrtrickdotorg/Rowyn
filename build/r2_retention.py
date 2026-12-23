@@ -138,7 +138,7 @@ def delete_objects(runner: Runner, bucket: str, endpoint: str, keys: list[str]) 
             json.dump(payload, handle)
             payload_path = handle.name
         try:
-            runner([
+            response = runner([
                 "aws", "s3api", "delete-objects",
                 "--bucket", bucket,
                 "--endpoint-url", endpoint,
@@ -147,6 +147,19 @@ def delete_objects(runner: Runner, bucket: str, endpoint: str, keys: list[str]) 
             ])
         finally:
             Path(payload_path).unlink(missing_ok=True)
+        # DeleteObjects answers HTTP 200 even when individual keys failed;
+        # those failures are listed in `Errors`. Never report retention as
+        # complete while old build objects are still present.
+        errors = response.get("Errors") if isinstance(response, Mapping) else None
+        if errors:
+            details = ", ".join(
+                f"{item.get('Key', '?')} ({item.get('Code', '?')})"
+                for item in errors[:5]
+                if isinstance(item, Mapping)
+            )
+            raise RuntimeError(
+                f"delete-objects left {len(errors)} key(s) undeleted: {details}"
+            )
 
 
 def apply_retention(

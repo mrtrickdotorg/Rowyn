@@ -123,6 +123,11 @@ CHANNEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9./-]*\Z")
 class Snap:
     name: str
     channel: str
+    # The revision the official manifest recorded. Seeding deliberately
+    # follows the reference channel rather than pinning this revision: snapd
+    # refreshes snaps from that channel right after install, and a pin would
+    # fail every ISO build as soon as the channel advances. Parity checks the
+    # name, channel and a valid seeded revision instead.
     reference_revision: str
 
 
@@ -208,23 +213,27 @@ def resolve_archive_renames(names, available):
     ``unresolved`` lists absent names with no successor, which apt-get then
     reports as before.
     """
-    families = {}
+    # Newest soname per family, computed once: (version key, candidate name)
+    # compared as a tuple, so the name breaks ties and the result never
+    # depends on archive listing order.
+    newest = {}
     for candidate in sorted(available):
         parts = _library_parts(candidate)
         if parts:
-            families.setdefault(parts[0], []).append((parts[1], candidate))
+            family, version = parts
+            current = newest.get(family)
+            if current is None or (version, candidate) > current:
+                newest[family] = (version, candidate)
     resolved, unresolved = {}, []
     for name in names:
         if name in available:
             continue
         parts = _library_parts(name) if name.startswith("lib") else None
-        choices = [choice for choice in families.get(parts[0], []) if choice[1] != name] if parts else []
-        if not choices:
+        choice = newest.get(parts[0]) if parts else None
+        if choice is None:
             unresolved.append(name)
             continue
-        # Newest soname wins; the name breaks ties so the result never depends
-        # on archive listing order.
-        resolved[name] = max(choices)[1]
+        resolved[name] = choice[1]
     return resolved, unresolved
 
 
@@ -340,6 +349,9 @@ def seed_snaps(manifest, root=Path("/"), runner=run_checked, metadata_reader=_sn
     assertions_dir.mkdir(parents=True, exist_ok=True)
     downloaded = []
     order = {"snapd": 0, "core24": 1, "bare": 2}
+    # `snap download --channel` returns the channel's current revision, which
+    # can be newer than `Snap.reference_revision`; that is intended (see the
+    # field comment), not a lost pin.
     for snap in sorted(package_set.snaps, key=lambda item: (order.get(item.name, 3), item.name)):
         with tempfile.TemporaryDirectory(prefix="rowyn-snap-download-") as temporary:
             runner([
