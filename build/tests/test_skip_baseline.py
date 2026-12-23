@@ -74,6 +74,21 @@ class Verify(unittest.TestCase):
         self.assertTrue(any("none of its guards applies" in p for p in problems), problems)
         self.assertEqual(self.check([present], {}), [])
 
+    def test_a_blocked_capability_guard_allows_the_skip_only_while_blocked(self):
+        test = "t.C.m"
+        blocked = entry(test, ["cap:mount-namespace"], "mount namespace creation is blocked by the host")
+        reason = blocked.reason
+        self.assertEqual(
+            skip_baseline.verify([blocked], {test: reason}, env={}, capability=lambda: False), [])
+        problems = skip_baseline.verify([blocked], {test: reason}, env={}, capability=lambda: True)
+        self.assertTrue(any("none of its guards applies" in p for p in problems), problems)
+        self.assertEqual(
+            skip_baseline.verify([blocked], {}, env={}, capability=lambda: True), [])
+
+    def test_an_unknown_capability_is_rejected(self):
+        with self.assertRaises(ValueError):
+            skip_baseline.guard_holds("cap:teleport", {}, ROOT)
+
 
 if __name__ == "__main__":
     unittest.main()

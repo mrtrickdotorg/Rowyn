@@ -17,6 +17,10 @@
 #   absent:PATH  PATH does not exist below the repository root
 #   tool:NAME    NAME is not on PATH
 #   nonroot      the suite is not running as root
+#   cap:CAP      the host blocks a kernel capability (mount-namespace: an
+#                unprivileged `unshare --user --mount` probe fails, as under
+#                a container seccomp policy; CI runners allow it, so the test
+#                still has to run there)
 #
 # Regenerate after an intentional change:
 #   python3 -B build/tests/rowyn_run_suite.py /tmp/skips
@@ -73,3 +77,4 @@ test_payload_timezone.PinnedInstallerTimezoneTests.test_pinned_configuration_wri
 test_recovery_status_contract.PinnedGeneratedTests.test_generated_clear_quarantine_command	env:ROWYN_TEST_UPSTREAM_REPO	set ROWYN_TEST_UPSTREAM_REPO to an upstream checkout containing the pinned commit
 test_retire_spike_account.RetireSpikeAccountTests.test_spike_account_is_retired_and_second_run_is_noop	nonroot	usermod/gpasswd --root require root
 test_update_status_contract.PinnedReaderTests.test_generated_reader_projects_rowyn_record	env:ROWYN_TEST_UPSTREAM_REPO	set ROWYN_TEST_UPSTREAM_REPO to an upstream checkout containing the pinned commit
+test_composefs_adapter.MountedViewPolicyTests.test_util_linux_bind_remount_is_private_and_leaves_source_writable	cap:mount-namespace	mount namespace creation is blocked by the host: unshare: unshare failed: Operation not permitted

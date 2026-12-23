@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +20,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASELINE = HERE / "skip-baseline.txt"
-GUARD_KINDS = ("env", "optin", "absent", "tool", "nonroot")
+GUARD_KINDS = ("env", "optin", "absent", "tool", "nonroot", "cap")
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,27 @@ def parse_baseline(text: str) -> list[Entry]:
     return entries
 
 
-def guard_holds(term: str, env, root: Path, which=shutil.which) -> bool:
+def mount_namespace_available() -> bool:
+    """True when an unprivileged mount namespace can be created here.
+
+    The composefs bind/remount fixture needs `unshare --user --map-root-user
+    --mount`, which a container whose seccomp policy blocks namespace
+    creation cannot provide; a tool check cannot see that, so the capability
+    is probed like the test itself does.
+    """
+    try:
+        probe = subprocess.run(
+            ["unshare", "--user", "--map-root-user", "--mount",
+             "--propagation", "private", "true"],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return False
+    return probe.returncode == 0
+
+
+def guard_holds(term: str, env, root: Path, which=shutil.which,
+                capability=None) -> bool:
     """True while `term` still explains the skip.
 
     Guards are ORed by the caller: the test must skip while one of them holds,
@@ -82,6 +103,11 @@ def guard_holds(term: str, env, root: Path, which=shutil.which) -> bool:
         return which(value) is None
     if kind == "nonroot":
         return os.geteuid() != 0
+    if kind == "cap":
+        if value != "mount-namespace":
+            raise ValueError(f"unknown capability {value!r}")
+        probe = mount_namespace_available if capability is None else capability
+        return not probe()
     raise ValueError(f"unknown guard {term!r}")
 
 
@@ -95,7 +121,8 @@ def parse_report(text: str) -> dict[str, str]:
     return recorded
 
 
-def verify(entries, recorded, env=None, root=ROOT, which=shutil.which) -> list[str]:
+def verify(entries, recorded, env=None, root=ROOT, which=shutil.which,
+           capability=None) -> list[str]:
     env = os.environ if env is None else env
     by_test = {entry.test: entry for entry in entries}
     problems: list[str] = []
@@ -110,14 +137,16 @@ def verify(entries, recorded, env=None, root=ROOT, which=shutil.which) -> list[s
                 f"    expected: {entry.reason}\n"
                 f"    recorded: {reason}"
             )
-        if not any(guard_holds(term, env, root, which) for term in entry.guards):
+        if not any(guard_holds(term, env, root, which, capability)
+                   for term in entry.guards):
             problems.append(
                 f"skipped while none of its guards applies: {test} ({reason})"
             )
     for entry in entries:
         if entry.test in recorded:
             continue
-        holds = [term for term in entry.guards if guard_holds(term, env, root, which)]
+        holds = [term for term in entry.guards
+                 if guard_holds(term, env, root, which, capability)]
         if holds:
             problems.append(
                 f"stale entry: {entry.test} did not skip while "
