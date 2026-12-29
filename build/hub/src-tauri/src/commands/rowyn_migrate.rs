@@ -10,7 +10,7 @@
 //! skip, not a silent replacement.
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -453,6 +453,21 @@ fn chrome_bookmarks_to_html(json_text: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Read a UTF-8 file without ever holding more than `limit + 1` bytes in
+/// memory; a file that grew after its metadata was checked still fails
+/// instead of allocating without bound.
+fn read_text_limited(source: &Path, limit: u64) -> Result<String, String> {
+    let file = fs::File::open(source).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err("bookmark file exceeds the import size budget".into());
+    }
+    String::from_utf8(bytes).map_err(|error| error.to_string())
+}
+
 fn import_bookmarks(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
     let destination_dir = home.join("Documents").join("Bookmarks");
     let candidates: Vec<(&str, PathBuf)> = vec![
@@ -469,25 +484,72 @@ fn import_bookmarks(profile_root: &Path, home: &Path, stats: &mut CopyStats) {
         if !source.is_file() {
             continue;
         }
-        match std::fs::read_to_string(&source) {
+        let metadata = match std::fs::metadata(&source) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                stats.fail(format!("could not stat bookmarks: {error}"));
+                continue;
+            }
+        };
+        if stats.copied_files >= stats.file_budget
+            || metadata.len() > stats.byte_budget.saturating_sub(stats.copied_bytes)
+        {
+            stats.fail("import size/file budget reached; the rest was not copied".into());
+            continue;
+        }
+        if metadata.len() > MAX_FILE_BYTES {
+            stats.skipped += 1;
+            if stats.reasons.len() < MAX_FAILURE_REASONS {
+                stats.reasons.push(format!("skipped oversized file {}", source.display()));
+            }
+            continue;
+        }
+        let limit = MAX_FILE_BYTES.min(stats.byte_budget.saturating_sub(stats.copied_bytes));
+        match read_text_limited(&source, limit) {
             Ok(text) => match chrome_bookmarks_to_html(&text) {
                 Ok(html) => {
+                    let bytes = html.len() as u64;
+                    if bytes > stats.byte_budget.saturating_sub(stats.copied_bytes) {
+                        stats.fail("import size/file budget reached; the rest was not copied".into());
+                        continue;
+                    }
+                    if bytes > MAX_FILE_BYTES {
+                        stats.skipped += 1;
+                        if stats.reasons.len() < MAX_FAILURE_REASONS {
+                            stats.reasons.push(format!("skipped oversized file {name}"));
+                        }
+                        continue;
+                    }
                     if let Err(error) = std::fs::create_dir_all(&destination_dir) {
                         stats.fail(format!("could not create {}: {error}", destination_dir.display()));
                         continue;
                     }
                     let target = destination_dir.join(name);
-                    if target.exists() {
-                        stats.skipped += 1;
+                    let mut output = match OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&target)
+                    {
+                        Ok(file) => file,
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            stats.skipped += 1;
+                            continue;
+                        }
+                        Err(error) => {
+                            stats.fail(format!("could not create {name}: {error}"));
+                            continue;
+                        }
+                    };
+                    if let Err(error) = output.write_all(html.as_bytes()).and_then(|_| output.flush()) {
+                        drop(output);
+                        let _ = std::fs::remove_file(&target);
+                        stats.fail(format!("could not write {name}: {error}"));
                         continue;
                     }
-                    match std::fs::write(&target, html.as_bytes()) {
-                        Ok(()) => {
-                            stats.copied_files += 1;
-                            stats.copied_bytes += html.len() as u64;
-                        }
-                        Err(error) => stats.fail(format!("could not write {name}: {error}")),
-                    }
+                    drop(output);
+                    stats.copied_files += 1;
+                    stats.copied_bytes += bytes;
                 }
                 Err(error) => stats.fail(format!("{name}: {error}")),
             },

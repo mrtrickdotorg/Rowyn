@@ -140,6 +140,51 @@ fn chrome_bookmarks_convert_to_importable_html() {
 }
 
 #[test]
+fn chrome_bookmarks_obey_input_and_output_budgets_and_never_overwrite() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("profile");
+    let bookmarks = profile.join("AppData/Local/Google/Chrome/User Data/Default/Bookmarks");
+    fs::create_dir_all(bookmarks.parent().unwrap()).unwrap();
+    let json = r#"{"roots":{"bookmark_bar":{"type":"folder","name":"Bar","children":[
+      {"type":"url","name":"Example","url":"https://example.com/"}]}}}"#;
+    fs::write(&bookmarks, json).unwrap();
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let destination = home.join("Documents/Bookmarks/Chrome-bookmarks.html");
+
+    // Input larger than the remaining byte budget: refused before conversion,
+    // nothing is written, and the budget is accounted as a failure.
+    let mut too_small = CopyStats::with_budget(10, (json.len() - 1) as u64);
+    import_bookmarks(&profile, &home, &mut too_small);
+    assert_eq!(too_small.copied_files, 0);
+    assert!(too_small.failed > 0);
+    assert!(!destination.exists());
+
+    // The generated HTML is larger than the JSON: a budget that fits the
+    // input but not the expanded HTML must also refuse to write.
+    let mut fits_input = CopyStats::with_budget(10, json.len() as u64);
+    import_bookmarks(&profile, &home, &mut fits_input);
+    assert_eq!(fits_input.copied_files, 0);
+    assert!(fits_input.failed > 0);
+    assert!(!destination.exists());
+
+    // Enough budget writes once; a collision is a skip, never a replacement.
+    let mut enough = CopyStats::with_budget(10, 64 * 1024);
+    import_bookmarks(&profile, &home, &mut enough);
+    assert_eq!(enough.copied_files, 1);
+    assert!(destination.exists());
+    let html = fs::read_to_string(&destination).unwrap();
+    assert!(html.contains("https://example.com/"));
+
+    fs::write(&bookmarks, r#"{"roots":{"bookmark_bar":{"type":"folder","name":"Changed","children":[]}}}"#).unwrap();
+    let mut second = CopyStats::with_budget(10, 64 * 1024);
+    import_bookmarks(&profile, &home, &mut second);
+    assert_eq!(second.copied_files, 0);
+    assert_eq!(second.skipped, 1);
+    assert_eq!(fs::read_to_string(&destination).unwrap(), html);
+}
+
+#[test]
 fn imported_categories_cover_media_and_new_personal_sources() {
     let temp = tempfile::tempdir().unwrap();
     let root = windows_tree(temp.path());
