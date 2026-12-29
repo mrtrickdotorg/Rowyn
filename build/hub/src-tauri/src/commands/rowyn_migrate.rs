@@ -20,6 +20,7 @@ use rowyn_shared::system::process::run_bounded_command;
 use tauri::Manager;
 
 const MAX_FILES_PER_IMPORT: usize = 20_000;
+const MAX_ENTRIES_PER_IMPORT: usize = 200_000;
 const MAX_BYTES_PER_IMPORT: u64 = 20 * 1024 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_FAILURE_REASONS: usize = 20;
@@ -239,10 +240,16 @@ struct CopyStats {
     skipped: usize,
     failed: usize,
     reasons: Vec<String>,
-    // What this category is still allowed to copy, carried over from the
-    // categories already processed in the same import request.
+    // Directory entries inspected (files, directories, symlinks, skips and
+    // errors alike); unlike copied_files this also bounds traversal work
+    // when nothing is copied.
+    entries: usize,
+    entry_budget_reported: bool,
+    // What this category is still allowed to copy/scan, carried over from
+    // the categories already processed in the same import request.
     file_budget: usize,
     byte_budget: u64,
+    entry_budget: usize,
 }
 
 impl Default for CopyStats {
@@ -253,14 +260,26 @@ impl Default for CopyStats {
 
 impl CopyStats {
     fn with_budget(file_budget: usize, byte_budget: u64) -> Self {
+        Self::with_limits(file_budget, byte_budget, MAX_ENTRIES_PER_IMPORT)
+    }
+    fn with_limits(file_budget: usize, byte_budget: u64, entry_budget: usize) -> Self {
         Self {
             copied_files: 0,
             copied_bytes: 0,
             skipped: 0,
             failed: 0,
             reasons: Vec::new(),
+            entries: 0,
+            entry_budget_reported: false,
             file_budget,
             byte_budget,
+            entry_budget,
+        }
+    }
+    fn note_entry_budget(&mut self) {
+        if !self.entry_budget_reported {
+            self.entry_budget_reported = true;
+            self.fail("import entry budget reached; the rest was not copied".into());
         }
     }
     fn fail(&mut self, reason: String) {
@@ -299,6 +318,11 @@ fn copy_tree_at(source: &Path, destination: &Path, stats: &mut CopyStats, depth:
         return;
     }
     for entry in entries {
+        if stats.entries >= stats.entry_budget {
+            stats.note_entry_budget();
+            return;
+        }
+        stats.entries += 1;
         if stats.over_budget() {
             stats.fail("import size/file budget reached; the rest was not copied".into());
             return;
@@ -765,11 +789,12 @@ fn run_import_with(
     let mut totals = (0usize, 0usize, 0usize);
     let mut remaining_files = MAX_FILES_PER_IMPORT;
     let mut remaining_bytes = MAX_BYTES_PER_IMPORT;
+    let mut remaining_entries = MAX_ENTRIES_PER_IMPORT;
     for category in categories {
         if !allowed.contains(&category.as_str()) {
             return Err(format!("Unsupported category: {category}"));
         }
-        let mut stats = CopyStats::with_budget(remaining_files, remaining_bytes);
+        let mut stats = CopyStats::with_limits(remaining_files, remaining_bytes, remaining_entries);
         match category.as_str() {
             "bookmarks" => import_bookmarks(&profile_root, home, &mut stats),
             "wallpaper" => import_wallpaper(&profile_root, home, &mut stats),
@@ -799,6 +824,7 @@ fn run_import_with(
         totals.2 += stats.failed;
         remaining_files = remaining_files.saturating_sub(stats.copied_files);
         remaining_bytes = remaining_bytes.saturating_sub(stats.copied_bytes);
+        remaining_entries = remaining_entries.saturating_sub(stats.entries);
         reports.push(CategoryReport {
             category: category.clone(),
             copied_files: stats.copied_files,

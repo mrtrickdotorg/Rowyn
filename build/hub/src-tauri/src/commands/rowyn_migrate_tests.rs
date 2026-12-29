@@ -140,6 +140,45 @@ fn chrome_bookmarks_convert_to_importable_html() {
 }
 
 #[test]
+fn copy_tree_stops_at_the_entry_budget_even_when_nothing_is_copied() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    for index in 0..10 {
+        fs::create_dir_all(source.join(format!("empty-{index}"))).unwrap();
+    }
+    let destination = temp.path().join("dest");
+    let mut stats = CopyStats::with_limits(100, 1024, 3);
+    copy_tree(&source, &destination, &mut stats);
+    assert_eq!(stats.entries, 3);
+    assert_eq!(stats.copied_files, 0);
+    assert!(stats.failed > 0);
+    assert!(stats
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("entry budget")));
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 3);
+
+    // Destination collisions are skips for the file budget but still consume
+    // traversal entries, so a colliding tree is bounded too.
+    let colliding = temp.path().join("colliding-source");
+    let landing = temp.path().join("colliding-dest");
+    fs::create_dir_all(&colliding).unwrap();
+    fs::create_dir_all(&landing).unwrap();
+    for index in 0..6 {
+        let name = format!("file-{index}.txt");
+        fs::write(colliding.join(&name), b"new").unwrap();
+        fs::write(landing.join(&name), b"old").unwrap();
+    }
+    let mut collisions = CopyStats::with_limits(100, 1024, 2);
+    copy_tree(&colliding, &landing, &mut collisions);
+    assert_eq!(collisions.entries, 2);
+    assert_eq!(collisions.skipped, 2);
+    assert_eq!(collisions.copied_files, 0);
+    assert!(collisions.failed > 0);
+    assert!(fs::read(landing.join("file-0.txt")).unwrap() == b"old");
+}
+
+#[test]
 fn chrome_bookmarks_obey_input_and_output_budgets_and_never_overwrite() {
     let temp = tempfile::tempdir().unwrap();
     let profile = temp.path().join("profile");
