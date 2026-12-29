@@ -196,6 +196,9 @@ pub(crate) struct DebState {
     container: DebContainerState,
     apps: Vec<DebApp>,
     pending: Option<String>,
+    // A running job outlives the page that started it; the card uses this to
+    // reattach to its progress and Cancel control after navigation.
+    active_job: Option<DebJob>,
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub(crate) struct DebSignal {
@@ -1077,6 +1080,17 @@ fn finish(id: &str, result: Result<String, String>) {
     }
 }
 
+fn active_job_inner() -> Result<Option<DebJob>, String> {
+    let registry = jobs()
+        .lock()
+        .map_err(|_| "Job registry unavailable".to_string())?;
+    Ok(registry
+        .0
+        .values()
+        .find(|entry| entry.job.status == "running")
+        .map(|entry| entry.job.clone()))
+}
+
 #[tauri::command]
 pub(crate) async fn rowyn_deb_state() -> Result<DebState, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -1084,6 +1098,7 @@ pub(crate) async fn rowyn_deb_state() -> Result<DebState, String> {
             container: state_inner()?,
             apps: read_registry()?,
             pending: pending_inner(),
+            active_job: active_job_inner()?,
         })
     })
     .await

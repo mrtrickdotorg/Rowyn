@@ -64,6 +64,11 @@ export function RowynDebCard() {
       .then((next) => {
         if (!live) return;
         setMessage(describeState(next.container));
+        if (next.active_job && next.active_job.status === "running") {
+          // The backend job outlives this card; reattach instead of showing
+          // an idle card whose Cancel control has no job to reach.
+          controller.resume(next.active_job);
+        }
         if (next.pending) {
           return rowynDebInspect(next.pending).then((inspected) => {
             if (live) setReport(inspected);

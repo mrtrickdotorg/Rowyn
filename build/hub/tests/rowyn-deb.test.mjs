@@ -129,6 +129,38 @@ test('a terminal cancel clears running and an in-flight poll cannot revive the j
   ctl.dispose();
 });
 
+test('job controller resumes an active backend job and ignores terminal or duplicate resumes', async () => {
+  const seen = [];
+  let polls = 0;
+  let error = null;
+  const ctl = m.createJobController({
+    start: async () => { throw new Error('start must not run on resume'); },
+    job: async () => {
+      polls++;
+      return polls === 1
+        ? { id: 'j9', status: 'running', detail: 'working' }
+        : { id: 'j9', status: 'succeeded', detail: 'Installed discord' };
+    },
+    cancel: async () => ({ id: 'j9', status: 'cancelled', detail: 'Cancelled' }),
+  }, {
+    onJob: (job) => seen.push(job),
+    onError: (e) => { error = e; },
+  }, 1);
+  ctl.resume({ id: 'j9', status: 'succeeded', detail: 'already done' });
+  assert.equal(ctl.running, false);
+  assert.equal(polls, 0);
+  ctl.resume({ id: 'j9', status: 'running', detail: 'started' });
+  ctl.resume({ id: 'other', status: 'running', detail: 'duplicate' });
+  assert.equal(ctl.running, true);
+  await new Promise((resolvePromise) => setTimeout(resolvePromise, 25));
+  assert.equal(error, null);
+  assert.equal(polls, 2);
+  assert.equal(seen[0].id, 'j9');
+  assert.equal(seen.at(-1).status, 'succeeded');
+  assert.equal(ctl.running, false);
+  ctl.dispose();
+});
+
 test('card copy is Flatpak-first, names the container, and never uses window.confirm', async () => {
   const card = await readFile(resolve(root, 'src/components/RowynDebCard.tsx'), 'utf8');
   assert.match(card, /Flatpak\) come first/);
@@ -138,6 +170,9 @@ test('card copy is Flatpak-first, names the container, and never uses window.con
   assert.match(card, /role="alertdialog"/);
   assert.match(card, /App container \(\.deb\)/);
   assert.doesNotMatch(card, /window\.confirm|confirmUserAction/);
+  // A running job is reattached after navigation instead of abandoned.
+  assert.match(card, /next\.active_job/);
+  assert.match(card, /controller\.resume\(/);
 });
 
 test('service invokes only the five registered rowyn_deb commands', async () => {

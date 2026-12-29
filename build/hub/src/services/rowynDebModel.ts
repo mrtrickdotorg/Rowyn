@@ -19,6 +19,7 @@ export interface DebState {
   container: DebContainerState;
   apps: DebApp[];
   pending: string | null;
+  active_job?: DebJob | null;
 }
 
 export interface DebSignal {
@@ -71,6 +72,8 @@ export interface DebJobCallbacks {
 export interface DebJobController {
   running: boolean;
   start(operation: DebOperation, confirmation?: string, path?: string): Promise<void>;
+  /** Reattach polling to a job that is still running in the backend. */
+  resume(job: DebJob): void;
   cancel(): Promise<void>;
   dispose(): void;
 }
@@ -184,6 +187,15 @@ export function createJobController(
         running = false;
         if (!disposed && generation === gen) callbacks.onError(error);
       }
+    },
+    resume(job) {
+      if (disposed || running || job.status !== "running") return;
+      running = true;
+      const gen = ++generation;
+      activeId = job.id;
+      callbacks.onJob(job);
+      clearTimer();
+      timer = setTimeout(() => void poll(job.id, gen), pollIntervalMs);
     },
     async cancel() {
       if (activeId === null || disposed) return;

@@ -312,7 +312,12 @@ fn job_terminal_transitions_and_unknown_job_errors() {
             cancel: Some(flag),
         },
     );
+    assert_eq!(
+        active_job_inner().unwrap().map(|job| job.id),
+        Some(key.clone())
+    );
     finish(&key, Ok("done".into()));
+    assert!(active_job_inner().unwrap().is_none());
     let registry = jobs().lock().unwrap();
     let entry = registry.0.get(&key).unwrap();
     assert_eq!(entry.job.status, "succeeded");
