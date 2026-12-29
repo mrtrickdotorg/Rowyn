@@ -132,6 +132,19 @@ fn deb_files_must_live_under_home() {
 }
 
 #[test]
+fn removal_requires_a_successful_non_installed_status_query() {
+    assert!(confirm_removed(Ok(String::new())).is_ok());
+    assert!(confirm_removed(Ok("config-files".into())).is_ok());
+    let installed = confirm_removed(Ok("installed".into())).unwrap_err();
+    assert!(installed.contains("still installed"), "{installed}");
+    let failed = confirm_removed(Err("Package verification failed.".into())).unwrap_err();
+    assert!(failed.contains("verification failed"), "{failed}");
+    let timeout = confirm_removed(Err("Package verification unavailable or timed out.".into()))
+        .unwrap_err();
+    assert!(timeout.contains("timed out"), "{timeout}");
+}
+
+#[test]
 fn package_status_distinguishes_absent_from_a_failed_query() {
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;

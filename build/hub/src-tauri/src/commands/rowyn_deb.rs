@@ -738,6 +738,21 @@ fn package_status(container_id: &str, package: &str) -> Result<String, String> {
         .map_err(|_| "Package verification unavailable or timed out.".to_string())?;
     classify_package_status(&output)
 }
+/// Decide whether a package is really gone after `apt remove`. Only a
+/// successful status query that is not `installed` confirms removal; a
+/// failed query (timeout, container entry error, oversized or unrecognized
+/// dpkg-query output) must keep the registry entry so the app stays tracked.
+fn confirm_removed(status: Result<String, String>) -> Result<(), String> {
+    match status {
+        Ok(state) if state == "installed" => Err(
+            "Removal command finished, but the package is still installed.".into(),
+        ),
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!(
+            "Removal command finished, but package verification failed: {error}"
+        )),
+    }
+}
 fn export_command(app: Option<&str>, bin: Option<&str>, delete: bool) -> Vec<String> {
     let mut command: Vec<String> = vec!["distrobox-export".into()];
     if let Some(app) = app {
@@ -973,11 +988,7 @@ fn perform(
             let c = enter_command(&container_id, &remove)?;
             child_reporting(c, cancel.clone(), Duration::from_secs(600), Some(job_id))?;
             validate_owned_identity(&inspect_all()?, &container_id)?;
-            if package_status(&container_id, &package) == Ok("installed".to_string()) {
-                return Err(
-                    "Removal command finished, but the package is still installed.".into(),
-                );
-            }
+            confirm_removed(package_status(&container_id, &package))?;
             apps.remove(index);
             write_registry_in(&dir, &apps)?;
             Ok(format!(
